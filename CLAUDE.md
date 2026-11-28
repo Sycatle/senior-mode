@@ -41,7 +41,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `workflow.sh`: reading the detected `workflow` (branch pattern, base, merge flag, PR gaps) for start, run, serve, status, clean.
 - `setup-answers.sh`: `setup detect` and `setup answers` (the three questions: detection, profile, config layers).
 - `setup-remove.sh`: `setup remove` (files through a pull request, ruleset, labels, workflows).
-- `org.sh`: the organization layer's file and `setup org` (the organization's template Project, its pull request on `<owner>/.github`, `--print-ruleset`).
+- `org.sh`: the organization layer (`org_layer_read`: fetch, cache and conditional read of `<owner>/.github`), its file and `setup org` (the organization's template Project, its pull request on `<owner>/.github`, `--print-ruleset`).
 - `status.sh`: `status` (board drift, decisions, dashboard, hierarchy, `--fix`, local facts, the command).
 - `status.d/<name>.sh`: the status sections (one per feature: a JSON part, its order, its text), sourced by a glob; the recipe is at the top of `status.sh`.
 - `status-hygiene.sh`: the repository hygiene (stale pull requests, branches, superseded, orphans) and its `--fix` repairs.
@@ -63,9 +63,9 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `sandbox.sh`: `sandbox_mode`, `sandbox_runtime` (podman, then docker), `sandbox_enabled`, `sandbox_credential_ok` and the pure
   `sandbox_decide` (container, host or hold).
 - `serve.sh`: `serve` (loop, poll, drain, install; the loop runs each `serve_step_<NN>_<name>` of any module, in `<NN>` order). Then `serve-ends.sh`
-  (how a session ended, backoffs), `serve-hold.sh` (hold, probes, breaker), `serve-launch.sh` (may a session start), `serve-session.sh` (roles' finish,
+  (how a session ended, backoffs), `serve-hold.sh` (hold, probes, breaker), `serve-launch.sh` (may a session start; the sandbox gate), `serve-sandbox.sh` (the `sandbox` hold's recovery step), `serve-session.sh` (roles' finish,
   report, recovery), `serve-review.sh` (pull requests In review: reviewer, fix rounds, best-of-N, needs-human), `serve-merge.sh` (merge, queue, rebase,
-  requalify, conflicts, main verification), `serve-frame.sh` (ready by rule, framing), `serve-duties.sh` (digests, deps, gardening, questions).
+  requalify, conflicts, main verification), `serve-frame.sh` (ready by rule, framing), `serve-duties.sh` (digests, deps, gardening, questions), `serve-plugin.sh` (the plugin version frozen in a snapshot per run).
 - `serve-config.sh`: serve's config reload at each poll (`serve_step_05_config_reload`, SIGHUP, `config.running`); `status.d/serveconfig.sh` shows the drift.
 - `demo.sh`: `demo` (a throwaway repository with three toy tickets, delivered by serve; progress in `demo.json`).
 - `broker.sh`: `broker_allow` (the credential broker's decision: which gh, git push and senior-mode verbs a sandboxed session may run).

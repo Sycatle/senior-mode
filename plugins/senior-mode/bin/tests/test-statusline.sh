@@ -110,8 +110,16 @@ rm "$home/.claude/plugins/installed_plugins.json"
 plugin "$home/.claude/plugins/cache/mkt/senior-mode/0.10.0"
 [ "$(runcmd)" = "ran $home/.claude/plugins/cache/mkt/senior-mode/0.10.0 statusline in" ] || fail "cache fallback takes the newest: '$(runcmd)'"
 rm -rf "$home/.claude/plugins/cache"
-out=$(runcmd) || fail "no plugin installed: the command exits non-zero"
+out=$(runcmd 2>"$work/err") || fail "no plugin installed: the command exits non-zero"
 [ -z "$out" ] || fail "no plugin installed prints '$out'"
+grep -q "no senior-mode@\* install path in $home/.claude/plugins/installed_plugins.json" "$work/err" || fail "no plugin installed: stderr does not name the registry file: $(cat "$work/err")"
+# A registry that is not JSON, or has no entry for the plugin, resolves nothing: never the bare path /bin/senior-mode.
+echo 'not json' >"$home/.claude/plugins/installed_plugins.json"
+out=$(runcmd 2>"$work/err") || fail "a broken registry: the command exits non-zero"
+[ -z "$out" ] || fail "a broken registry prints '$out'"
+grep -q "installed_plugins.json" "$work/err" || fail "a broken registry: stderr does not name the file: $(cat "$work/err")"
+grep -q "No such file" "$work/err" && fail "a broken registry runs /bin/senior-mode: $(cat "$work/err")"
+rm "$home/.claude/plugins/installed_plugins.json"
 
 # A statusLine of the project's own is kept; our own is refreshed.
 echo '{"statusLine": {"type": "command", "command": "my-line.sh"}}' >"$settings"

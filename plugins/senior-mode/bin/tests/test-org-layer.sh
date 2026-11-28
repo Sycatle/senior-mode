@@ -102,6 +102,10 @@ reset
 export DOWN=1
 [ "$(get wip)" = 3 ] || fail "C: no cache: the empty layer does not leave the default: $(cat "$work/err")"
 grep -q '^org layer: acme/.github unreachable and no cached copy, empty layer$' "$work/err" || fail "C: no line for the empty layer: $(cat "$work/err")"
+# The state it left has an empty sha and etag: the next read after the retry delay parses it (no jq error).
+for f in "$XDG_CACHE_HOME"/senior-mode/org/*/state-*.json; do jq -c '.checkedAt = 1 | .failedAt = 1' "$f" >"$f.t" && mv "$f.t" "$f"; done
+[ "$(get wip)" = 3 ] || fail "C: a second read with no cache failed: $(cat "$work/err")"
+grep -q 'invalid JSON' "$work/err" && fail "C: the empty state is misread: $(cat "$work/err")"
 unset DOWN
 
 # D: no .github repository, no directory, org.inherit false: nothing changes and nothing fails. A user's own .github applies.

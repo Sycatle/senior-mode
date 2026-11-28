@@ -42,7 +42,9 @@ org_sync() { # owner repo path ref state-file cache-dir key
   now=$(date +%s)
   mkdir -p "$dir"
   if [ -f "$sf" ]; then
-    read -r old_sha old_etag checked < <(jq -r '[(.sha // "-"), (.etag // "-"), (.checkedAt // 0)] | join(" ")' "$sf" 2>/dev/null) || true
+    # An empty sha or etag is "-": read would otherwise collapse the separators and shift checkedAt.
+    read -r old_sha old_etag checked < <(jq -r '[(.sha // "" | if . == "" then "-" else . end), (.etag // "" | if . == "" then "-" else . end),
+      (.checkedAt // 0)] | join(" ")' "$sf" 2>/dev/null) || true
     [ "$old_sha" != - ] || old_sha=""
     [ "$old_etag" != - ] || old_etag=""
   fi
@@ -127,7 +129,7 @@ org_layer_read() { # repository-layer-text local-layer-text
     org_sync "$owner" "$repo" "$path" "$ref" "$sf" "$dir" "$key"
   fi
   [ -f "$sf" ] || return 0
-  read -r sha missing < <(jq -r '[(.sha // "-"), (.missing // false)] | join(" ")' "$sf" 2>/dev/null) || true
+  read -r sha missing < <(jq -r '[(.sha // "" | if . == "" then "-" else . end), (.missing // false)] | join(" ")' "$sf" 2>/dev/null) || true
   [ "$missing" != true ] && [ -n "$sha" ] && [ "$sha" != - ] || return 0
   cfg=$dir/$sha/$key.json
   [ -f "$cfg" ] || return 0

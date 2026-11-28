@@ -692,5 +692,32 @@ said '^#44 needs-human: .*size L' || fail "U: a framed L ticket: $(cat "$work/ou
 grep -qE "issues/43[/ ]" "$GH_LOG" && fail "U: #43 (needs-decision) was touched: $(grep 'issues/43' "$GH_LOG")"
 grep -qE "issues/40/labels" "$GH_LOG" && fail "U: #40 labelled needs-human"
 
+# V: a ticket whose Paths reach a path run sessions cannot write (#822) is not Ready for an agent: it gets `interactive`, naming the path.
+# One that only reads such a path (it is in the body, not in Paths) stays agent-doable.
+inter() { grep -qF "api repos/acme/app/issues/$1/labels -f labels[]=interactive" "$GH_LOG"; }
+items="[]"
+item 70 Backlog "P1 next" S - ".githooks/pre-push" '[]' "$criteria$agent"
+item 71 Backlog "P1 next" S - "docs/**, .github/workflows/ci.yml" '[]' "$criteria"
+item 72 Backlog "P1 next" M - ".claude/senior-mode.json" '[]' "$criteria$agent"
+item 73 Backlog "P1 next" S - "docs/**" '[]' "$criteria"$'\nIt reads `.githooks/pre-push` and `.claude/senior-mode.json`.\n'"$agent"
+item 74 Backlog "P1 next" S - ".claude/agent-memory/x.md" '[]' "$criteria$agent"
+item 75 Backlog "P1 next" S - "plugins/**" '["interactive"]' "$criteria$agent"
+board
+pr 110 MERGED docs/wave "Framing: #70 #71 #72 #73 #74 #75"
+ready --pr 110 || fail "V: ready failed: $(cat "$work/err")"
+said '^#70 interactive: \.githooks/pre-push$' || fail "V: #70: $(cat "$work/out")"
+said '^#71 interactive: \.github/workflows/ci\.yml$' || fail "V: a human-filed ticket with a workflow path: $(cat "$work/out")"
+said '^#72 interactive: \.claude/senior-mode\.json$' || fail "V: #72: $(cat "$work/out")"
+for n in 70 71 72; do inter "$n" || fail "V: #$n not labelled interactive"; labelled "$n" && fail "V: #$n labelled needs-human"; done
+grep -F 'issues/70/comments' "$GH_LOG" | grep -q '\.githooks/pre-push' || fail "V: the comment on #70 does not name the path"
+said '^#73 Status = Ready' || fail "V: a ticket that only reads those paths is not Ready: $(cat "$work/out")"
+said '^#74 Status = Ready' || fail "V: agent memory is writable: $(cat "$work/out")"
+for n in 73 74; do inter "$n" && fail "V: #$n labelled interactive"; done
+grep -qE "issues/75[/ ]" "$GH_LOG" && fail "V: #75 (already interactive) was touched"
+said '^ready: 5 considered, 2 set Ready, 0 needs-human, 3 interactive; skipped ' || fail "V: summary: $(cat "$work/out")"
+ready --pr 110 --dry-run || fail "V: dry run failed: $(cat "$work/err")"
+said '^#70 would get interactive: \.githooks/pre-push$' || fail "V: dry run: $(cat "$work/out")"
+logged "/labels" && fail "V: dry run labelled"
+
 [ "$failures" -eq 0 ] && echo "ready: all cases pass"
 exit "$((failures > 0))"

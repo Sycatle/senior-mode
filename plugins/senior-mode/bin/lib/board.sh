@@ -579,6 +579,18 @@ ready_in_zone() {
   return 1
 }
 
+# The paths run sessions cannot write (hooks/self-protect.sh): workflows, `.claude/` (agent memory apart) and `.githooks/`.
+READY_UNWRITABLE='[".github/workflows/**", ".claude/**", ".githooks/**"]'
+
+# The Paths globs of the ticket $1 (an item of ready_items) that may reach a path a session cannot write (#822), one a line.
+# Only Paths counts: a ticket that merely reads such a path names it in its body, not in the field.
+ready_unwritable() {
+  local p
+  while IFS= read -r p; do
+    [[ ${p#/} == .claude/agent-memory/* ]] || ! ready_in_zone "$READY_UNWRITABLE" "$p" || printf '%s\n' "$p"
+  done < <(jq -r '.paths[]' <<<"$1")
+}
+
 # What stops the ticket $1 (an item of ready_items) from being Ready, as a JSON array of reasons, empty when
 # nothing does. The Definition of Ready for any ticket: acceptance criteria (a list under an "Acceptance
 # criteria", "Acceptance" or "Criteria" heading, #611), Size, Priority, Paths. A ticket an agent filed, with $2 the protected globs: also size S,
@@ -837,12 +849,13 @@ ready_optin_add() {
 # Candidates are the Backlog tickets without `needs-human` or `needs-info`: with --pr, those the merged
 # framing pull request n (branch docs/...) names; without it, those an agent filed. A ticket with nothing
 # missing (see ready_missing) is set Ready; any other gets `needs-human` and a comment that says what is
-# missing, and is left alone until a person removes the label. --dry-run only says what would happen.
+# missing, and is left alone until a person removes the label. A ticket whose Paths reach a path a session cannot write
+# (ready_unwritable, #822) is not Ready for an agent: it gets `interactive` and a comment naming the path, and `pick` never takes it. --dry-run only says what would happen.
 # It always ends with a summary line (#610): the tickets considered and what became of them, and the open tickets
 # it skipped, by reason; with no candidate, "no candidate: <reason>" with the counts.
 ready() {
   local pr="" dry=false slug info items zones hier nums="null" it n why considered=0 made=0 held=0 skipped line
-  local optin=false add_m="[]" add_t="[]" cur="" named uig
+  local optin=false add_m="[]" add_t="[]" cur="" named uig bad inter=0
   while [ $# -gt 0 ]; do
     case $1 in
       --pr)
@@ -905,6 +918,20 @@ ready() {
     n=$(jq -r '.number' <<<"$it")
     why=$(ready_missing "$it" "$zones" "$hier" | jq -r 'join(", ")')
     considered=$((considered + 1))
+    bad=$(ready_unwritable "$it" | paste -sd, - | sed 's/,/, /g')
+    if [ -n "$bad" ]; then
+      inter=$((inter + 1))
+      if [ "$dry" = true ]; then
+        echo "#$n would get interactive: $bad"
+      else
+        gh_retry api "repos/$slug/issues/$n/labels" -f 'labels[]=interactive' >/dev/null ||
+          echo "#$n: could not label the ticket interactive" >&2
+        gh_bound api "repos/$slug/issues/$n/comments" -f body="senior-mode: this ticket is not Ready for an agent: its Paths reach $bad, which run sessions cannot write (workflows, .claude/, .githooks/). Deliver it interactively; \`senior-mode status\` lists it. Move those paths to another ticket if the rest can be done by an agent." \
+          >/dev/null || echo "#$n: could not comment on the ticket" >&2
+        echo "#$n interactive: $bad"
+      fi
+      continue
+    fi
     ! ui_predicted "$it" "$uig" || echo "#$n UI ticket (predicted)"
     if [ -z "$why" ]; then
       if [ "$dry" = true ]; then
@@ -927,11 +954,12 @@ ready() {
       echo "#$n needs-human: $why"
     fi
   done < <(jq -c --argjson nums "$nums" --argjson optin "$optin" "$TRUST_DEF"'.[] | select(.open and trusted and .status == "Backlog" and (.labels | index("needs-human") | not)
-    and (.labels | index("needs-info") | not) and (.labels | index("needs-decision") | not)) | select(if $nums == null then (.agent or .framed) else (.number | IN($nums[])) end)
+    and (.labels | index("interactive") | not) and (.labels | index("needs-info") | not) and (.labels | index("needs-decision") | not)) | select(if $nums == null then (.agent or .framed) else (.number | IN($nums[])) end)
     | select(($optin | not) or (.blockers | length == 0))' <<<"$items")
   skipped=$(jq -r --argjson nums "$nums" --argjson optin "$optin" "$TRUST_DEF"'[.[] | select(.open) | (if .status != "Backlog" then "not Backlog"
       elif (trusted | not) then "not trusted"
       elif (.labels | index("needs-human")) then "needs-human"
+      elif (.labels | index("interactive")) then "interactive"
       elif (.labels | index("needs-info")) then "needs-info"
       elif (.labels | index("needs-decision")) then "needs-decision"
       elif $nums == null and (.agent or .framed | not) then "not agent-filed"
@@ -952,9 +980,9 @@ ready() {
     fi
     echo "no candidate: $line; skipped $skipped"
   elif [ "$dry" = true ]; then
-    echo "ready: $considered considered, $made would be Ready, $held would get needs-human; skipped $skipped"
+    echo "ready: $considered considered, $made would be Ready, $held would get needs-human$([ "$inter" -eq 0 ] || echo ", $inter would get interactive"); skipped $skipped"
   else
-    echo "ready: $considered considered, $made set Ready, $held needs-human; skipped $skipped"
+    echo "ready: $considered considered, $made set Ready, $held needs-human$([ "$inter" -eq 0 ] || echo ", $inter interactive"); skipped $skipped"
   fi
 }
 
@@ -1131,13 +1159,14 @@ TRUST_DEF='def trusted: . as $i | (($i.labels | index("triage")) | not)
 HAS_CRITERIA_DEF='def has_criteria: test("(^|\n)#{1,6}[ \t]*(acceptance criteria|acceptance|criteria)[ \t]*:?[ \t]*\n+[ \t]*([-*]|[0-9]+[.)])[ \t]+\\S"; "i");'
 
 # The tickets `run` and `next` take (spec 0001 §7): Ready, open, trusted, not size L, not blocked (open
-# "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603). Sorted by Priority
+# "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603), not to deliver interactively (`interactive`, #822). Sorted by Priority
 # (P0 first), a critical Severity ahead of the others, then milestone due date, then number.
 # shellcheck disable=SC2016 # a jq program, not shell
 PICK_DEF=$TRUST_DEF'def pick: . as $d | [.items[] | select(.open and trusted and .status == "Ready" and .size != "L" and (.blockers | length == 0)
     and ($d.hierarchy.enforce != true or .orphan == null)
     and ((.labels | index("blocked")) | not) and ((.labels | index("needs-info")) | not)
-    and ((.labels | index("needs-decision")) | not) and ((.labels | index("needs-human")) | not))]
+    and ((.labels | index("needs-decision")) | not) and ((.labels | index("needs-human")) | not)
+    and ((.labels | index("interactive")) | not))]
   | sort_by([([(.priority // "") | scan("^P([0-9]+)") | .[0] | tonumber] | first // 99),
     (if .severity == "critical" then 0 else 1 end), (.due // "9999"), .number]);'
 

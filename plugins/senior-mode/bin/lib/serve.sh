@@ -60,6 +60,7 @@ serve_poll() {
   fi
   serve_queued
   if prs=$(gh_retry api "repos/$RUN_SLUG/pulls?state=open&per_page=100"); then
+    prs=$(serve_superseded "$prs")
     SERVE_PRS=$prs
     serve_merged_done "$data" "$prs"
     serve_repair "$data" "$prs"

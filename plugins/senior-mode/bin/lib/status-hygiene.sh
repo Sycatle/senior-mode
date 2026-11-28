@@ -5,7 +5,7 @@
 #   an open pull request targets and a protected one; `ticket` says it is named like a ticket branch;
 # - superseded: open pull requests that another one claims with a line starting "Supersedes #12". `act`
 #   says it may be closed: the claimant is not a draft nor from a fork, wrote #12 or may write here, and
-#   neither is a claimant itself (two that claim each other: none); `why` says what stops it otherwise;
+#   the chain of claims ends (`newest`, the one left open; a loop of claims: none); `why` says what stops it otherwise;
 # - orphans: tickets In progress that show no life: no worktree ($trees maps a ticket to its worktree),
 #   no open pull request, no branch (remote or in $locals), no activity for $days days (the issue, or its
 #   board item: a Status change moves the item only);
@@ -14,26 +14,30 @@
 # shellcheck disable=SC2016 # a jq program, not shell
 HYGIENE_DEF="$BRANCH_DEF"'def prose: reduce (split("\n")[]) as $l ({f: false, out: []};
       if ($l | test("^\\s{0,3}(```|~~~)")) then .f |= not elif .f then . else .out += [$l] end) | .out[];
+  def superseded($prs):
+    [$prs[] | . as $p | [(.body // "") | prose | capture("^supersedes\\s+#(?<m>[0-9]+)"; "i") | .m | tonumber]
+        | unique[] | select(. != $p.number) | {m: ., by: $p.number}] as $claims
+    # The newest of a chain of supersedes (#821): the open pull request no other one claims; null on a loop.
+    | def newest($n; $seen): ([$claims[] | select(.m == $n) | .by] | min) as $b
+        | if $b == null then $n elif ($seen | any(.[]; . == $b)) then null else newest($b; $seen + [$b]) end;
+    [$claims[] | . as $c | ($prs[] | select(.number == $c.m)) as $pm | ($prs[] | select(.number == $c.by)) as $pn
+        | newest($c.m; [$c.m]) as $top
+        | {number: $c.m, by: $c.by, newest: $top, title: $pm.title,
+           why: (if $top == null then "they supersede each other"
+             elif $pn.draft then "is a draft"
+             elif $pn.fork then "comes from a fork"
+             elif ($pn.author != null and $pn.author == $pm.author) or ($pn.association | IN("OWNER", "MEMBER", "COLLABORATOR")) then null
+             else "is by someone who cannot write here" end)}
+        | . + {act: (.why == null)}]
+      | group_by(.number) | map(sort_by(.act | not)[0]);
   def hygiene($days; $trees; $now; $locals):
     def age($t): ((($now | fromdateiso8601) - ($t | fromdateiso8601)) / 86400 | floor);
     . as $d | ($d.hygiene.prs // []) as $prs | $d.hygiene.base as $base | ([$prs[].base] | unique) as $bases
-    | [$prs[] | . as $p | [(.body // "") | prose | capture("^supersedes\\s+#(?<m>[0-9]+)"; "i") | .m | tonumber]
-        | unique[] | select(. != $p.number) | {m: ., by: $p.number}] as $claims
-    | ($claims | map(.by) | unique) as $claimants
     | {base: $base, days: $days,
        stale: [$prs[] | select(.updatedAt != null and age(.updatedAt) >= $days) | {number, title, days: age(.updatedAt)}],
        branches: [$d.hygiene.branches[]? | select(.name != $base and .prs == 0 and (.protected | not) and (.name | IN($bases[]) | not))
          | {name, oid, age: (if .date then age(.date) else null end), ticket: (.name | test("^(feat|fix|chore|docs|test|refactor)/[0-9]+-"))}],
-       superseded: ([$claims[] | . as $c | ($prs[] | select(.number == $c.m)) as $pm | ($prs[] | select(.number == $c.by)) as $pn
-           | {number: $c.m, by: $c.by, title: $pm.title,
-              why: (if ($claims | any(.m == $c.by and .by == $c.m)) then "they supersede each other"
-                elif ($claimants | index($c.m)) != null then "supersedes another pull request itself"
-                elif $pn.draft then "is a draft"
-                elif $pn.fork then "comes from a fork"
-                elif ($pn.author != null and $pn.author == $pm.author) or ($pn.association | IN("OWNER", "MEMBER", "COLLABORATOR")) then null
-                else "is by someone who cannot write here" end)}
-           | . + {act: (.why == null)}]
-         | group_by(.number) | map(sort_by(.act | not)[0])),
+       superseded: superseded($prs),
        orphans: [$d.items[] | select(.open and .status == "In progress" and .updated != null and age(.updated) >= $days) | . as $i
          | select($trees[$i.number | tostring] == null)
          | select(([$prs[].branch] + [$d.hygiene.branches[]?.name] + $locals) | any(test(bre($i.number))) | not)

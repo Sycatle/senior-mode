@@ -1182,5 +1182,58 @@ config '{"audit":false,"checks":[{"name":"lint","run":"true","since":"last week"
 run check && fail "warn: a since that is not a date is accepted"
 grep -q 'checks\[0\].since must be a date' "$work/out" || fail "warn: the date error does not name the key: $(cat "$work/out")"
 
+# #876: the pre-push gate (check --changed) skips a tree that already passed, whatever the branch name, and a check that declares
+# `paths` runs only when the diff touches them; a file outside every declared path runs the full list.
+r6=$work/r6
+git init -q -b main "$r6"
+mkdir -p "$r6/.claude" "$r6/web" "$r6/api" "$r6/docs"
+run6() { (cd "$r6" && "$cli" "$@") >"$work/out" 2>&1; }
+g6() { git -C "$r6" -c user.name=t -c user.email=t@t "$@"; }
+jq -nc --arg o "$work/ran6" '{audit: false, checks: [
+  {name: "web tests", run: ("echo web >>" + $o), paths: ["web/**"]},
+  {name: "api tests", run: ("echo api >>" + $o), paths: ["api/**"]},
+  {name: "always", run: ("echo always >>" + $o)}]}' >"$r6/.claude/senior-mode.json"
+echo w >"$r6/web/a.txt"; echo p >"$r6/api/a.txt"; echo d >"$r6/docs/d.md"
+g6 add -A && g6 commit -q -m "chore: base"
+g6 checkout -q -b feat/6-web
+echo w2 >>"$r6/web/a.txt" && g6 commit -qam "feat: web"
+: >"$work/ran6"
+run6 check --changed || fail "#876: check --changed fails: $(cat "$work/out")"
+[ "$(sort "$work/ran6" | paste -sd' ')" = "always web" ] || fail "#876: a diff in web/ ran: $(paste -sd' ' "$work/ran6")"
+grep -q '^skip  api tests: no changed file under its paths' "$work/out" || fail "#876: the skipped check is not told: $(cat "$work/out")"
+grep -q '^ok    web tests' "$work/out" || fail "#876: web tests not run: $(cat "$work/out")"
+# The same tree under another branch name (a rebase push): nothing runs again.
+g6 checkout -q -b feat/6-web-r1
+: >"$work/ran6"
+run6 check --changed || fail "#876: the second push fails: $(cat "$work/out")"
+grep -q '^ok    tree [0-9a-f]* already passed' "$work/out" || fail "#876: the passed tree is not reused: $(cat "$work/out")"
+[ ! -s "$work/ran6" ] || fail "#876: a passed tree ran again: $(paste -sd' ' "$work/ran6")"
+# --no-cache runs it anyway; uncommitted changes neither read nor write the record.
+run6 check --changed --no-cache || fail "#876: --no-cache fails: $(cat "$work/out")"
+[ -s "$work/ran6" ] || fail "#876: --no-cache did not run the checks"
+echo dirty >>"$r6/web/a.txt"
+: >"$work/ran6"
+run6 check --changed || fail "#876: a dirty tree fails: $(cat "$work/out")"
+[ -s "$work/ran6" ] || fail "#876: a dirty tree reused a record"
+g6 checkout -q -- web/a.txt
+# A failure is not kept: the tree runs again.
+echo x >>"$r6/api/a.txt" && g6 commit -qam "feat: api"
+jq '.checks[1].run = "false"' "$r6/.claude/senior-mode.json" >"$work/c6.json" && cp "$work/c6.json" "$r6/.claude/senior-mode.json" && g6 commit -qam "chore: break"
+run6 check --changed && fail "#876: a failing check passes"
+run6 check --changed && fail "#876: a tree that failed was kept as passed: $(cat "$work/out")"
+# A diff with a file outside every declared path runs the full list.
+git -C "$r6" reset -q --hard HEAD~2
+g6 checkout -q -b feat/6-docs
+echo d2 >>"$r6/docs/d.md" && g6 commit -qam "docs: d"
+: >"$work/ran6"
+run6 check --changed || fail "#876: a docs diff fails: $(cat "$work/out")"
+[ "$(sort "$work/ran6" | paste -sd' ')" = "always api web" ] || fail "#876: a file outside every path did not run the full list: $(paste -sd' ' "$work/ran6")"
+# A diff that touches the paths of both checks runs both; a full check is not narrowed and does not read the record.
+: >"$work/ran6"
+run6 check || fail "#876: full check fails: $(cat "$work/out")"
+[ "$(sort "$work/ran6" | paste -sd' ')" = "always api web" ] || fail "#876: the full check was narrowed: $(paste -sd' ' "$work/ran6")"
+# paths is part of the schema.
+run6 config validate || fail "#876: paths rejected by the schema: $(cat "$work/out")"
+
 [ "$failures" -eq 0 ] && echo "check: all cases pass"
 exit "$failures"

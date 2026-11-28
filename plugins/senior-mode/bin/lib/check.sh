@@ -1240,6 +1240,22 @@ check_cache_key() {
   } | sha256sum | cut -d' ' -f1
 }
 
+# The file that says the tree of HEAD passed the checks (#876): one per tree hash, in the common git directory, so every
+# worktree and every branch name shares it. The pre-push hook (`check --changed`) skips its run when it exists.
+check_green_file() {
+  local dir tree
+  dir=$(git rev-parse --path-format=absolute --git-common-dir) && tree=$(git rev-parse --verify -q 'HEAD^{tree}') || return 1
+  printf '%s/senior-mode/green/%s\n' "$dir" "$tree"
+}
+
+# Whether the check $1 (a name of the config file $2) is left out of a run narrowed by `paths` (#876): it declares `paths`
+# and none of the changed files $3 (one a line) matches them.
+check_paths_skip() {
+  local globs
+  globs=$(jq -c --arg n "$1" '[.checks[]? | select(.name == $n) | .paths // empty][0] // empty' "$2")
+  [ -n "$globs" ] && [ -z "$(protected_match "$globs" <<<"$3")" ]
+}
+
 # Where the heavy runs (tier 3) of the commits are kept, `<sha>.state` and `<sha>.log`: the common git directory, so that every
 # worktree sees them (#717, spec 474 §4).
 heavy_dir() {
@@ -1354,6 +1370,7 @@ check() {
   local file root count i name cmd output passed=0 failed="" state description names cmds started took scope="" log rundir runtmp ci_only=false jobs="[]" job
   local flaky="" fl waiting="" ci_failed="" st url free pre_push=false changed=false update=false a label vext vcmd preset nbuiltin vc
   local changed_list="" changed_scope="" sel all=false pk="" pkdesc="" pdir pcmd found idx argc=$# tier_only="" tier run2=true run3=false tier_errors urc=0 no_cache=false ckey inp cdir publish_sha="" since
+  local green="" narrow="" allpaths outside warned=false
   local -a bases=()
   local -A variant=()
   while [ $# -gt 0 ]; do
@@ -1404,6 +1421,15 @@ check() {
   fi
   file=$(config_file)
   unset SENIOR_MODE_CHANGED_FILES
+  # A tree that already passed is not checked again (#876), under any branch name; only a clean tree is looked up or kept.
+  if [ "$no_cache" = false ] && [ "$run2" = true ] && [ "$ci_only" = false ] && [ -z "$(worktree_status)" ] && green=$(check_green_file); then
+    if [ "$changed" = true ] && [ -f "$green" ]; then
+      echo "ok    tree $(git rev-parse --short 'HEAD^{tree}') already passed the checks (check --no-cache runs them again)"
+      return 0
+    fi
+  else
+    green=""
+  fi
   [ "$ci_only" = false ] || jobs=$(ci_jobs "$file")
   if [ "$pre_push" = true ]; then
     scope=$(mktemp)
@@ -1512,6 +1538,16 @@ check() {
       changed=false
     fi
   fi
+  # A check that declares `paths` runs only when the diff touches them; a diff with a file outside every declared path runs the full list (#876).
+  if [ "$changed" = true ]; then
+    allpaths=$(jq -c '[.checks[]? | .paths // empty | .[]]' "$file")
+    if [ "$allpaths" != "[]" ] && narrow=$(changed_files "$root" deleted) && [ -n "$narrow" ]; then
+      outside=$(comm -23 <(printf '%s\n' "$narrow") <(protected_match "$allpaths" <<<"$narrow" | LC_ALL=C sort -u))
+      [ -z "$outside" ] || narrow=""
+    else
+      narrow=""
+    fi
+  fi
   # The packages a diff affects (#418); the push gate runs everything.
   if [ "$(jq '.packages // {} | length' "$file")" -gt 0 ] && [ "$pre_push" = false ]; then
     pk=$(packages_select "$root" "$file" "$all")
@@ -1570,6 +1606,11 @@ check() {
     if [ -n "$job" ]; then
       passed=$((passed + 1))
       echo "skip  $name: covered by $job (ci-only)"
+      continue
+    fi
+    if [ -n "$narrow" ] && [ "$i" -ge "$nbuiltin" ] && check_paths_skip "${bases[i]}" "$file" "$narrow"; then
+      passed=$((passed + 1))
+      echo "skip  $name: no changed file under its paths"
       continue
     fi
     label=$name
@@ -1635,6 +1676,7 @@ check() {
       [ "$i" -lt "$nbuiltin" ] || since=$(jq -r --arg n "${bases[i]}" '[.checks[]? | select(.name == $n) | .since // empty][0] // empty' "$file")
       if [ -n "$since" ] && check_warn_active "$since"; then
         passed=$((passed + 1))
+        warned=true
         echo "warn  $label ($took): new since $since, it blocks once its warning period is over"
       else
         failed="${failed:+$failed, }$name"
@@ -1700,6 +1742,11 @@ check() {
     printf '%s\n%s\n' "$state" "$description" >"$(check_record "$(git rev-parse HEAD)")"
   else
     echo "note: uncommitted changes, result not recorded for publishing"
+  fi
+  # The tree passed: kept for the next push of it, but not when the run was narrowed to packages or pushed paths or the tree changed meanwhile.
+  if [ -n "$green" ] && [ "$state" = success ] && [ "$warned" = false ] && [ -z "$ci_failed$waiting" ] && [ -z "$scope" ] && [ -z "$pk" ] && [ -z "$(worktree_status)" ] &&
+    [ "$green" = "$(check_green_file)" ] && mkdir -p "$(dirname "$green")" 2>/dev/null; then
+    printf '%s\n' "$description" >"$green.$$" && mv -f "$green.$$" "$green"
   fi
   echo "$description"
   [ -z "$ci_failed" ] || return 1

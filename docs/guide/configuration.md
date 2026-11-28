@@ -41,7 +41,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `performance.queries.helper` | set by `setup repo` | Path of the [query-count helper](#query-count-helper) of the project's ORM; a path you set is kept |
 | `performance.migrations.linter`, `performance.migrations.paths` | none, `django-migration-linter` for Django; SQL or Django migrations | The linter `check` runs on [the migrations a branch adds or changes](#checks), `squawk` or `django-migration-linter`, and the globs that say which files are migrations |
 | `performance.bench.command`, `performance.bench.threshold` | none, `10` | The benchmark command: a [hot path](#checks) of a spec must name a benchmark, and the lookup of `check` reports `bench: not measured` without it; it writes a JSON object of benchmark name to median to the file `{out}` stands for, or prints it, and the percent a benchmark may be slower than on the base before [tier 3](#checks) fails it |
-| `checks` | from `commands` | The check list: `{ "name", "run" }` entries, run in order; an optional `"changed"` is the command `check --changed` runs on the changed files only, see [Changed checks](#changed-checks); an optional `"tier"` (2, the default, or 3) says [when it runs](#checks); an optional `"fix"` is the command that fixes what the check reports, printed as `fix: <command>` under a failure; an optional `"inputs"` (globs) turns on the [cache](#checks) of its successes; an optional `"since"` (`YYYY-MM-DD`) makes a failure [only warn](#checks) for `check.warnDays` days |
+| `checks` | from `commands` | The check list: `{ "name", "run" }` entries, run in order; an optional `"changed"` is the command `check --changed` runs on the changed files only, see [Changed checks](#changed-checks); an optional `"tier"` (2, the default, or 3) says [when it runs](#checks); an optional `"fix"` is the command that fixes what the check reports, printed as `fix: <command>` under a failure; an optional `"inputs"` (globs) turns on the [cache](#checks) of its successes; an optional `"since"` (`YYYY-MM-DD`) makes a failure [only warn](#checks) for `check.warnDays` days; an optional `"paths"` (globs) limits it, in `check --changed`, to the diffs that touch them, see [Changed checks](#changed-checks) |
 | `check.warnDays` | `14` | Days a check with a `since` only warns when it fails before it blocks; the first day after the period it blocks |
 | `check.edit` | none | Tier 1 fixers, such as `["pnpm prettier --write {file}", "pnpm eslint --fix {file}"]`: after each `Edit`, `Write` or `MultiEdit`, the `edit-fix` hook runs them on the edited file, `{file}` standing for its quoted path, see [Checks](#checks) |
 | `protected` | preset's globs | Globs of [protected zones](autonomy.md#protected-zones): setup writes the preset's list (plus the framework's, for Next.js) when the key is absent and keeps yours, adding `.claude/senior-mode.json` and `.claude/senior-mode/**` (the levers: hooks, roles, overrides) at the end when it lacks them (an empty list stays empty), so what controls customization is code the owner reviewed; `senior-mode protected` and the reviewer read it, and `setup github` maps it to [CODEOWNERS](autonomy.md#code-owners) |
@@ -890,6 +890,14 @@ file named by `SENIOR_MODE_CHANGED_FILES`, so a check that narrows itself (this 
 tests the change touches, or none. The exit status is that of the checks, as for `check`, but the run is not recorded: it is
 what the `pre-push` hook runs, the full `check` is the merge path and `publish`, and `check --pre-push --changed` and
 `publish --changed` are refused.
+
+A check may declare `"paths": ["web/**"]` (globs): `check --changed` then runs it only when the diff against the default branch
+touches them, and says `skip  <name>: no changed file under its paths` otherwise. The built-in steps and the checks with no
+`paths` always run; a diff with a file outside every declared path runs the full list. A tree that already passed (a full
+`check` or a `check --changed` that went green, on a clean tree) is kept by its tree hash in `senior-mode/green` of the common
+git directory: the next `check --changed` on that tree, under another branch name or after a rebase that changed nothing, prints
+`ok    tree <hash> already passed the checks` and runs nothing. A run with uncommitted changes neither reads nor writes it, and
+`check --no-cache` runs the checks anyway.
 
 ```json
 { "name": "lint", "run": "npm run lint", "changed": "npx eslint {files}" }

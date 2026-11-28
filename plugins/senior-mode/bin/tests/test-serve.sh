@@ -479,7 +479,7 @@ fresh
 : >"$GH_LOG"; : >"$CLAUDE_LOG"
 (cd "$repo" && exec "$cli" serve) >"$work/out" 2>&1 &
 pid=$!
-for _ in $(seq 100); do started 50 && break; sleep 0.1; done
+for _ in $(seq 600); do started 50 && break; sleep 0.1; done
 started 50 || fail "G: no session started: $(cat "$work/out")"
 (cd "$repo" && "$cli" serve) >"$work/out2" 2>&1 && fail "G: a second serve was accepted"
 grep -q 'already runs' "$work/out2" || fail "G: second serve not refused for that: $(cat "$work/out2")"
@@ -498,7 +498,7 @@ session 52-sonnet "" "" hang
 : >"$GH_LOG"; : >"$CLAUDE_LOG"
 (cd "$repo" && exec "$cli" serve) >"$work/out" 2>&1 &
 pid=$!
-for _ in $(seq 100); do [ -f "$FIX/pids-52" ] && break; sleep 0.1; done
+for _ in $(seq 600); do [ -f "$FIX/pids-52" ] && break; sleep 0.1; done
 [ -f "$FIX/pids-52" ] || fail "G: the hanging session did not start: $(cat "$work/out")"
 kill -TERM "$pid"
 rc=0

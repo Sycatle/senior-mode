@@ -79,6 +79,8 @@ git init -q "$repo"
 git -C "$repo" remote add origin git@github.com:acme/app.git
 mkdir -p "$repo/.claude"
 echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}}' >"$repo/.claude/senior-mode.json"
+# The gh call budgets below count the board only: the organization layer (#400) is off in the local layer.
+echo '{"org": {"inherit": false}}' >"$repo/.claude/senior-mode.local.json"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "chore: config"
 

@@ -62,20 +62,38 @@ serve_candidates() {
     | sort_by([.k, .t])[] | [.t, .pr, .sha, .ref, .title] | @tsv' <<<"$2"
 }
 
-# A pull request with no red-tests record for a feature or bug ticket $1 (#306, $4 says which): the ticket session
-# resumes once on its branch to prove its tests (senior-mode red-tests verify). Returns 0 when it did, 1 when it
-# already had its retry (or none can start): the caller then leaves the pull request to a person.
-serve_red_retry() {
-  local t=$1 pr=$2 reason=$4
-  [ ! -f "$SERVE_DIR/red-retry-$t" ] || return 1
-  serve_can_launch "$t" || return 1
+# The command that fixes a mechanical gap of the ready check (#817): $1 a run_blocker reason. Fails for a reason a
+# person decides (a size budget, a protected zone, a spike outside docs/, a pinned characterization, an Eval table).
+serve_gap_fix() {
+  local t
+  case $1 in
+    "not ready: no red-tests record for #"* | "not ready: the red tests of #"*)
+      t=${1#*#}
+      t=${t%%[!0-9]*}
+      echo "senior-mode red-tests verify $t"
+      ;;
+    "not ready: it closes "*) echo 'git rebase -i on the base, one commit per ticket ending with `Refs #n` or `Closes #n`, then git push --force-with-lease' ;;
+    "not ready: a red skeleton "*) echo 'write each skeleton case as a real test (or remove the case whose criterion went), then senior-mode check' ;;
+    *) return 1 ;;
+  esac
+}
+
+# A pull request whose ready check fails on a mechanical gap only ($4, the reason; serve_gap_fix): the ticket session
+# resumes on its branch with the gap and its fix command, autonomy.fixRounds times (gap-retry-<t> counts them).
+# Returns 0 when it resumed, 2 when it waits for a slot, 1 once the rounds are used up: the pull request is a person's.
+serve_gap_retry() {
+  local t=$1 pr=$2 reason=$4 rounds max
+  max=$(serve_int autonomy.fixRounds 0)
+  rounds=$(state_num "$SERVE_DIR/gap-retry-$t")
+  [ "$rounds" -lt "$max" ] || return 1
+  serve_can_launch "$t" || return 2
   RUN_ROLE[$t]=ticket
   unset 'RUN_CWD[$t]'
-  run_open "$t" || return 1
-  : | state_write "$SERVE_DIR/red-retry-$t"
-  serve_red_prompt "$t" "${RUN_TITLE[$t]:-}" "${RUN_BRANCH[$t]}" "$pr" "$reason" | state_write "$RUN_DIR/$t.prompt"
-  echo "#$t: pull request #$pr has no red-tests record; the ticket session resumes once to prove its tests"
-  if run_launch "$t" sonnet; then running+=("$t"); else return 1; fi
+  run_open "$t" || return 2
+  state_put "$SERVE_DIR/gap-retry-$t" "$((rounds + 1))"
+  serve_gap_prompt "$t" "${RUN_TITLE[$t]:-}" "${RUN_BRANCH[$t]}" "$pr" "$reason" "$(serve_gap_fix "$reason")" | state_write "$RUN_DIR/$t.prompt"
+  echo "#$t: pull request #$pr: ${reason#not ready: }; the ticket session resumes to fix it (round $((rounds + 1)) of $max)"
+  if run_launch "$t" sonnet; then running+=("$t"); else return 2; fi
 }
 
 # Best-of-N (#367, spec 325 section 8.3): a ticket whose pull request $2 still has changes requested after its 2 fix rounds

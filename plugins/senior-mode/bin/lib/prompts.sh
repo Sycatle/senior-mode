@@ -499,21 +499,29 @@ and published, \`outgrown: <reason>\` if the findings need more than this ticket
 PROMPT
 }
 
-# The task of a ticket session resumed once because its pull request $4 has no red-tests record (#306): $5 is why.
-serve_red_prompt() {
+# The task of a ticket session resumed because its pull request $4 fails the ready check on a mechanical gap
+# (#306, #817): $5 is the gap, $6 the command that fixes it.
+serve_gap_prompt() {
+  local red=""
+  case $5 in
+    *"red-tests record"* | *"the red tests of"*)
+      red="A feature or bug pull request carries tests that fail without the change and pass with it. Add or fix the
+tests so that they do, commit them, then run \`$6\` (it runs the test command on the base with
+your test files, where it must fail, then on the head, where it must pass) until it records them. Change no
+production code unless a test shows a bug in it. "
+      ;;
+  esac
   cat <<PROMPT
 You are the ticket session (SENIOR_MODE_ROLE=ticket) of senior-mode serve on $RUN_SLUG, resumed on ticket
 #$1 ("$2"), in this worktree, on branch $3. Nobody will answer questions.
 
-Pull request #$4 cannot merge: ${5#not ready: }. A feature or bug pull request carries tests that fail without
-the change and pass with it. Add or fix the tests so that they do, commit them, then run
-\`senior-mode red-tests verify $1\` (it runs the test command on the base with your test files, where it must
-fail, then on the head, where it must pass) until it records them. Change no production code unless a test
-shows a bug in it. Then \`senior-mode check\` on a clean tree, push the branch, \`senior-mode publish\`,
+Pull request #$4 cannot merge: ${5#not ready: }. Fix exactly that and nothing else: $6.
+${red}Then \`senior-mode check\` on a clean tree, push the branch, \`senior-mode publish\`,
 \`senior-mode item set $1 Status "In review"\`. You never set senior-mode/review and never merge.
 
-Last, write exactly one line to the file \$SENIOR_MODE_RUN_OUTCOME: \`delivered\` once the tests are pushed and
-published, \`outgrown: <reason>\`, or \`failed: <reason>\` when no test can fail without the change.
+Last, write exactly one line to the file \$SENIOR_MODE_RUN_OUTCOME: \`delivered\` once the fix is pushed and
+published, \`outgrown: <reason>\`, or \`failed: <reason>\` when the gap cannot be fixed (for red tests: no test
+can fail without the change).
 PROMPT
 }
 

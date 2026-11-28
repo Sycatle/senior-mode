@@ -253,23 +253,41 @@ run_start() {
 
 # A ticket whose session cannot go on, as opposed to failed work: labelled needs-human with a comment
 # ($4 opens it, $5 says what $3, the file to look at, holds), recorded as failed with reason $2 and counted for the
-# circuit breaker. Its Status stays In progress, needs-human is the signal.
+# circuit breaker. Its Status stays In progress, needs-human is the signal. The tickets of a batch go back to Ready
+# instead (#820): only the lead owns the branch, so the others would stay In progress with no branch and no pull request;
+# needs-human holds them until a person removes it.
 run_halt() {
-  local s=$1 reason=$2 log=$3 intro=$4 what=$5 n
+  local s=$1 reason=$2 log=$3 intro=$4 what=$5 n status="the Status is unchanged"
+  case ${RUN_ROLE[$s]:-ticket} in
+    reviewer | integrator | framer) ;;
+    *) [ -z "${RUN_BATCH[$s]:-}" ] || status="the Status is back to Ready, and needs-human keeps it from being picked" ;;
+  esac
   # Every ticket of a batch is stuck with its one session.
   for n in $(run_members "$s"); do
     gh_retry api "repos/$RUN_SLUG/issues/$n/labels" -f 'labels[]=needs-human' >/dev/null ||
       echo "#$n: could not label the ticket needs-human" >&2
     gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="$intro: $reason
 
-$what \`$log\`. The branch \`${RUN_BRANCH[$n]}\` is kept as it was, in the worktree \`${RUN_WT[$n]}\`; the Status is unchanged. A person decides what happens next." \
+$what \`$log\`. The branch \`${RUN_BRANCH[$n]}\` is kept as it was, in the worktree \`${RUN_WT[$n]}\`; $status. A person decides what happens next." \
       >/dev/null || echo "#$n: could not comment on the ticket" >&2
+    [ "$status" = "the Status is unchanged" ] || (item_set "$n" Status Ready) >/dev/null || echo "#$n: could not set the Status back to Ready" >&2
     run_record "$n" failed "$reason" "$s"
     RUN_FAILED+=("#$n ${RUN_TITLE[$n]}: $reason (branch ${RUN_BRANCH[$n]} kept, log $log)")
   done
   RUN_FAILS=$((RUN_FAILS + 1))
   [ "$RUN_FAILS" -lt "$RUN_MAXFAIL" ] || RUN_STOP="$RUN_FAILS failed ticket(s) in a row (autonomy.maxConsecutiveFailures)"
   for n in $(run_members "$s"); do notify needs-human "$n" "$reason"; done
+}
+
+# A ticket of a batch that the batch pull request $2 does not close (#820), while it closes others: the session said
+# delivered, but nothing carries this ticket to the base branch. Back to Ready with a comment that names the pull request,
+# not a failure: the ticket is taken again on its own.
+run_narrowed() {
+  local n=$1 pr=$2
+  run_record "$n" narrowed "pull request #$pr does not close it" "${3:-$n}"
+  (item_set "$n" Status Ready) >/dev/null || echo "#$n: could not set the Status back to Ready" >&2
+  gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="An autonomous senior-mode session delivered this ticket in a batch, but the batch pull request #$pr does not close it. It is back in Ready, to be taken again on its own; its work is in the branch of #$pr, \`${RUN_BRANCH[$n]}\`." \
+    >/dev/null || echo "#$n: could not comment on the ticket" >&2
 }
 
 # Does the reason of an `outgrown:` verdict say that the ticket waits for a person (#672): a decision to take, a push
@@ -706,7 +724,7 @@ run_merge() {
 }
 
 # Writes the outcome of a ticket, the file `retro` reads: $RUN_DIR/<n>.json holds {ticket, outcome
-# (delivered, outgrown, decision, blocked, duplicate or failed), escalated (the ticket went to Opus), reason (the last failure the
+# (delivered, outgrown, decision, blocked, duplicate, narrowed or failed), escalated (the ticket went to Opus), reason (the last failure the
 # session reported, null for a clean delivery), model (of the last session), finishedAt}. $2 is the
 # outcome and $3 the reason, possibly empty; $4 the session of the ticket when it is not its own (a batch).
 # Spec 0001 section 10.
@@ -796,8 +814,8 @@ run_pulls() {
 # back alone as a ticket would (run_giveup: Backlog, needs-human, a comment), the delivered ones are not held back.
 # When none is delivered the session goes on Opus as a ticket would. Returns 1 when the session goes on.
 run_finish_batch() {
-  local n=$1 m file=$RUN_DIR/$1.outcome first line pulls='[]' waiting why
-  local -a done_=() bad=()
+  local n=$1 m file=$RUN_DIR/$1.outcome first line pulls='[]' waiting why body pr closed
+  local -a done_=() bad=() narrow=() keep=()
   local -A out=()
   first=$(head -n 1 "$file" 2>/dev/null) || first=""
   [ -n "$first" ] || first="failed: the session ended without saying how it went (exit code $(cat "$RUN_DIR/$n.exit"), log in $RUN_DIR)"
@@ -821,7 +839,21 @@ run_finish_batch() {
       done_=()
     fi
   fi
-  if [ ${#done_[@]} -eq 0 ] && [ "$RUN_ESCALATE" = true ] && [ "${RUN_MODEL[$n]}" = sonnet ] && [[ ${out[*]} != *outgrown:* ]] && [[ ${out[*]} != *decision:* ]] && [[ ${out[*]} != *blocked:* ]] && [[ ${out[*]} != *duplicate:* ]] && [[ ${out[*]} != *"failed: environment:"* ]]; then
+  # The pull request of a batch names the tickets it closes: a delivered ticket it leaves out is not carried by it (#820).
+  # A pull request that names none (an empty body) says nothing about the batch.
+  if [ ${#done_[@]} -gt 0 ]; then
+    body=$(jq -r '.[0].body // ""' <<<"$pulls")
+    pr=$(jq -r '.[0].number' <<<"$pulls")
+    closed=" $(pr_closed_tickets "$body" | paste -sd' ' -) "
+    if [ "$closed" != "  " ]; then
+      keep=()
+      for m in "${done_[@]}"; do
+        if [[ $closed == *" $m "* ]]; then keep+=("$m"); else narrow+=("$m"); fi
+      done
+      done_=("${keep[@]}")
+    fi
+  fi
+  if [ ${#done_[@]} -eq 0 ] && [ ${#narrow[@]} -eq 0 ] && [ "$RUN_ESCALATE" = true ] && [ "${RUN_MODEL[$n]}" = sonnet ] && [[ ${out[*]} != *outgrown:* ]] && [[ ${out[*]} != *decision:* ]] && [[ ${out[*]} != *blocked:* ]] && [[ ${out[*]} != *duplicate:* ]] && [[ ${out[*]} != *"failed: environment:"* ]]; then
     why=${out[$n]#failed: }
     printf '\nA first attempt on Sonnet gave up: %s\nIts work is in this worktree; build on it or reset it.\n' "$why" | state_append "$RUN_DIR/$n.prompt"
     RUN_ESCALATED[$n]=true
@@ -831,7 +863,7 @@ run_finish_batch() {
   fi
   if [ ${#done_[@]} -gt 0 ]; then
     # serve sets Done every ticket of <n>.batch once the pull request merges: only the delivered ones are left in it.
-    [ ${#bad[@]} -eq 0 ] || state_put "$RUN_DIR/$n.batch" "${done_[*]}"
+    [ $((${#bad[@]} + ${#narrow[@]})) -eq 0 ] || state_put "$RUN_DIR/$n.batch" "${done_[*]}"
     RUN_FAILS=0
     for m in "${done_[@]}"; do run_record "$m" delivered "${RUN_REASON[$n]:-}" "$n"; done
     if [ -n "${RUN_ROLE[$n]:-}" ]; then
@@ -845,6 +877,7 @@ run_finish_batch() {
       fi
     fi
   fi
+  for m in "${narrow[@]}"; do run_narrowed "$m" "$pr" "$n"; done
   for m in "${bad[@]}"; do
     case ${out[$m]} in
       outgrown:*)

@@ -291,3 +291,44 @@ serve_recover() {
   done
   [ "$adopted" = false ] || run_reap
 }
+
+# The board drift of a ticket serve launched (#820), repaired at each poll ($1 the board, $2 the open pull requests): a
+# ticket In progress or In review whose session end serve read (<n>.json) and that no open pull request carries (its
+# branch, a `Closes #<n>`, or the pull request of the lead of its batch), no merged one either, and that has no branch of
+# its own: nothing is left to resume or to merge, and pick skips the In progress and In review tickets, so the work would be
+# lost from the run. It goes back to Ready with a comment. A ticket with a branch, a live session or a pull request is left alone.
+serve_repair() {
+  local data=$1 prs=$2 n status lead b refs t merged="" reported=" "
+  # What the sessions that ended in this poll did to the Status is not in the board read above: left alone.
+  for t in "${RUN_REVIEWED[@]}" "${RUN_NOT_REVIEW[@]}" "${RUN_MERGED[@]}" "${RUN_NOT_DONE[@]}" "${RUN_FAILED[@]}" "${RUN_WAITING[@]}"; do
+    reported+="${t%% *} "
+  done
+  for n in $(jq -r '.items[] | select(.open and (.status | IN("In progress", "In review"))) | .number' <<<"$data"); do
+    [ -f "$SERVE_DIR/$n.json" ] || continue
+    serve_busy "$n" && continue
+    [[ $reported != *" #$n "* ]] || continue
+    [ ! -f "$SERVE_DIR/$n.pgid" ] || [ "$(serve_orphan "$n")" != live ] || continue
+    status=$(jq -r --argjson n "$n" '.items[] | select(.number == $n) | .status' <<<"$data")
+    jq -e --argjson n "$n" '[.[] | select(((.head.ref // "") | test("^[a-z]+/\($n)(-|$)")) or ((.body // "") | test("(?i)(closes|fixes|resolves|supersedes) +#\($n)([^0-9]|$)")))] | length > 0' \
+      <<<"$prs" >/dev/null && continue
+    # A member of a batch is carried by the pull request of its lead.
+    for b in "$SERVE_DIR"/*.batch; do
+      [ -e "$b" ] || continue
+      lead=$(basename "$b" .batch)
+      [[ " $(serve_batch "$lead") " == *" $n "* ]] || continue
+      jq -e --argjson n "$lead" '[.[] | select((.head.ref // "") | test("^[a-z]+/\($n)(-|$)"))] | length > 0' <<<"$prs" >/dev/null && continue 2
+    done
+    refs=$(git for-each-ref --format='%(refname:short)' refs/heads refs/remotes/origin)
+    grep -qE "(^|/)[a-z]+/$n(-|$)" <<<"$refs" && continue
+    [ -n "$merged" ] || merged=$(gh_retry pr list --repo "$RUN_SLUG" --state merged --limit 50 --json headRefName,body) || return 0
+    jq -e --argjson n "$n" '[.[] | select(((.headRefName // "") | test("^[a-z]+/\($n)(-|$)")) or ((.body // "") | test("(?i)(closes|fixes|resolves) +#\($n)([^0-9]|$)")))] | length > 0' \
+      <<<"$merged" >/dev/null && continue
+    if (item_set "$n" Status Ready) >/dev/null; then
+      echo "serve: #$n: $status with no open pull request and no branch; back to Ready"
+      gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="An autonomous senior-mode serve found this ticket $status with no open pull request and no branch: its session is over and nothing carries its work. It is back in Ready." \
+        >/dev/null || echo "#$n: could not comment on the ticket" >&2
+    else
+      echo "#$n: $status with no open pull request and no branch; could not set the Status back to Ready" >&2
+    fi
+  done
+}

@@ -180,7 +180,9 @@ case $(sed -n 2p "$fx") in
 esac
 # $FIX/board-after-<n>: the board the session leaves behind it (the ticket moved by something it ran).
 [ ! -f "$FIX/board-after-$n" ] || cp "$FIX/board-after-$n" "$FIX/board.json"
-[ -z "$num" ] || echo "[{\"number\": $num, \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": []}]" >"$FIX/pulls-$n"
+# $FIX/pr-body-<n>: the body of the pull request the session opens (#820).
+[ -z "$num" ] || jq -nc --argjson num "$num" --arg n "$n" --arg b "$(cat "$FIX/pr-body-$n" 2>/dev/null)" \
+  '[{number: $num, author_association: "OWNER", head: {sha: "sha\($n)"}, labels: [], body: $b}]' >"$FIX/pulls-$n"
 case $(sed -n 4p "$fx") in
   review:*) echo "senior-mode/review $(sed -n 4p "$fx" | cut -d: -f2)" >>"$FIX/status-$(git rev-parse HEAD)" ;;
   commit)
@@ -743,10 +745,12 @@ echo 2 >"$state/96.recovered"
 once || fail "M: serve failed: $(cat "$work/out")"
 kill "$live" 2>/dev/null
 grep -q 'item-edit.*--single-select-option-id o1' "$GH_LOG" || fail "M: nothing set back to Ready: $(cat "$GH_LOG")"
-[ "$(grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG")" = 2 ] || fail "M: not exactly #90 and #94 set Ready: $(grep item-edit "$GH_LOG")"
+[ "$(grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG")" = 3 ] || fail "M: not exactly #90, #94 and #92 set Ready: $(grep item-edit "$GH_LOG")"
+# #92: its end was read (#820), but nothing carries it, no pull request and no branch: the poll puts it back to Ready.
+grep -q 'serve: #92: In progress with no open pull request and no branch; back to Ready' "$work/out" || fail "M: #92 not repaired: $(cat "$work/out")"
 grep -q 'issues/90' "$GH_LOG" || fail "M: #90 (session gone) not recovered: $(cat "$GH_LOG")"
 grep -q 'issues/94' "$GH_LOG" || fail "M: #94 (session ended unread) not recovered: $(cat "$GH_LOG")"
-for n in 91 92 93 95; do grep -q "issues/$n/" "$GH_LOG" && fail "M: #$n was touched: $(cat "$GH_LOG")"; done
+for n in 91 93 95; do grep -q "issues/$n/" "$GH_LOG" && fail "M: #$n was touched: $(cat "$GH_LOG")"; done
 [ "$(cat "$state/90.recovered")" = 1 ] || fail "M: recovery not counted: $(cat "$state/90.recovered" 2>&1)"
 grep -q 'issues/96/labels.*needs-human' "$GH_LOG" || fail "M: #96 not needs-human at the breaker count: $(cat "$GH_LOG")"
 grep -q 'issues/96/comments.*needs a human' "$GH_LOG" || fail "M: #96 not commented: $(cat "$GH_LOG")"
@@ -765,6 +769,70 @@ echo "97 98" >"$state/97.batch"
 once || fail "N: serve failed: $(cat "$work/out")"
 [ "$(grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG")" = 2 ] || fail "N: #97 and #98 not both set Ready: $(grep item-edit "$GH_LOG")"
 grep -q '#98 was In progress' "$work/out" || fail "N: #98 of the batch not recovered: $(cat "$work/out")"
+
+# AZ: a batch that fails, or that its pull request narrows, leaves no ticket In progress or In review with no branch and no
+# pull request (#820). A halted batch (a session that timed out) puts every ticket back to Ready, held by needs-human.
+paths_of() { # <ticket> <globs>: Paths of a ticket of the board
+  jq -c --argjson n "$1" --arg p "$2" '(.data.node.items.nodes[] | select(.content.number == $n) | .fieldValues.nodes)
+    += [{text: $p, field: {name: "Paths"}}]' "$FIX/board.json" >"$work/b" && mv "$work/b" "$FIX/board.json"
+}
+saved_fields=$fields
+fields=$(jq '. + {Paths: {id: "F_PA"}}' <<<"$fields")
+config '{"sessionTimeout": 1}'
+board 94 95
+paths_of 94 'src/a/**'
+paths_of 95 'src/a/x.ts'
+session 94-sonnet "" "" hang
+fresh
+mkdir -p "$state" && echo 1 >"$state/94.resumed"
+SENIOR_MODE_TIMEOUT_UNIT=1 once || fail "AZ: serve failed: $(cat "$work/out")"
+for n in 94 95; do
+  grep -q "issues/$n/labels.*needs-human" "$GH_LOG" || fail "AZ: #$n of the failed batch is not needs-human: $(grep "issues/$n" "$GH_LOG")"
+  grep -q "issues/$n/comments" "$GH_LOG" || fail "AZ: #$n has no comment with the reason: $(grep "issues/$n" "$GH_LOG")"
+done
+grep -q 'the Status is back to Ready' "$GH_LOG" || fail "AZ: the comment does not say the Status is back to Ready"
+grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 2 || fail "AZ: the failed batch is not back to Ready: $(grep item-edit "$GH_LOG")"
+# A batch pull request that closes only the lead: the other ticket goes back to Ready with a comment that names the pull request.
+config '{"parallel": 1}'
+board 96 97
+paths_of 96 'src/a/**'
+paths_of 97 'src/a/x.ts'
+session 96-sonnet "" pr
+printf '#96 delivered\n#97 delivered\n' >"$FIX/outcome-96"
+printf 'Closes #96\n' >"$FIX/pr-body-96"
+fresh
+once || fail "AZ: serve failed: $(cat "$work/out")"
+grep -q 'issues/97/comments.*#196' "$GH_LOG" || fail "AZ: #97 left out of the pull request has no comment naming it: $(grep issues/97 "$GH_LOG")"
+grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 1 || fail "AZ: #97 not back to Ready: $(grep item-edit "$GH_LOG")"
+[ "$(cat "$state/96.batch")" = 96 ] || fail "AZ: the batch keeps #97: $(cat "$state/96.batch")"
+jq -e '.outcome == "narrowed"' "$state/97.json" >/dev/null || fail "AZ: #97 not recorded as narrowed: $(cat "$state/97.json" 2>&1)"
+outcome_of 96 delivered AE
+# A pull request that closes all of them leaves the batch whole.
+printf 'Closes #96\nCloses #97\n' >"$FIX/pr-body-96"
+fresh
+once || fail "AZ: serve failed: $(cat "$work/out")"
+[ "$(cat "$state/96.batch")" = "96 97" ] || fail "AZ: a pull request that closes both narrowed the batch: $(cat "$state/96.batch")"
+grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 0 || fail "AZ: a ticket of a whole batch went back to Ready"
+rm -f "$FIX/outcome-96" "$FIX/pr-body-96"
+fields=$saved_fields
+# The poll repairs the drift of a ticket serve launched: In review, its end read, no pull request, no branch, no merged
+# pull request. One with a pull request that closes it, or with a branch, is left alone.
+config '{}'
+items="[]"
+for n in 86 87 88 89; do fitem "$n" "In review" '[]' "x"; done
+fboard
+fresh
+mkdir -p "$state"
+for n in 86 87 88 89; do echo '{}' >"$state/$n.json"; done
+git -C "$repo" branch -q fix/88-x
+echo '[{"number": 300, "head": {"ref": "feat/200-y", "sha": "s"}, "body": "Closes #87", "labels": []}]' >"$FIX/open-prs.json"
+once || fail "AZ: serve failed: $(cat "$work/out")"
+grep -q 'serve: #86: In review with no open pull request and no branch; back to Ready' "$work/out" || fail "AZ: #86 not repaired: $(cat "$work/out")"
+grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 2 || fail "AZ: not exactly #86 and #89 repaired: $(grep item-edit "$GH_LOG")"
+grep -q 'serve: #87' "$work/out" && fail "AZ: #87, carried by a pull request that closes it, was repaired"
+grep -q 'serve: #88' "$work/out" && fail "AZ: #88, which has a branch, was repaired"
+git -C "$repo" branch -q -D fix/88-x
+rm -f "$FIX/open-prs.json"
 
 # H: install and uninstall of the systemd user unit.
 config '{}' '{"grace": 120}'

@@ -62,6 +62,7 @@ serve_poll() {
   if prs=$(gh_retry api "repos/$RUN_SLUG/pulls?state=open&per_page=100"); then
     SERVE_PRS=$prs
     serve_merged_done "$data" "$prs"
+    serve_repair "$data" "$prs"
     serve_prs "$data" "$prs"
   else
     echo "serve: cannot read the open pull requests; trying again at the next poll" >&2

@@ -95,6 +95,7 @@ case "$*" in
     br=$(sed -E 's#.* head=([^ ]+) .*#\1#' <<<"${*//$'\n'/ }")
     n=$(sed -E 's#^[a-z]+/([0-9]+)-.*#\1#' <<<"$br")
     echo "[{\"number\": $((n + 100)), \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": []}]" >"$FIX/pulls-$n" ;;
+  "api repos/acme/app/pulls/"*"/reviews"*) { cat "$FIX/reviews-$(sed -E 's#.*/pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" 2>/dev/null || echo 0; } ;;
   "api repos/acme/app/pulls/"[0-9]*) cat "$FIX/pull-$(sed -E 's#^api repos/acme/app/pulls/([0-9]+).*#\1#' <<<"$*").json" | respond ;;
   "api repos/acme/app/pulls?head="*)
     n=$(sed -E 's#.*head=acme:[a-z]+/([0-9]+)-.*#\1#' <<<"$*")
@@ -1952,6 +1953,28 @@ grep -q '^app-84-r2 opus run=1 role=integrator$' "$CLAUDE_LOG" || fail "Y: no in
 started 85 && fail "Y: #85 started next to the integrator of #84, on the same Paths: $(cat "$CLAUDE_LOG")"
 started 86 || fail "Y: the disjoint #86 did not start next to the integrator: $(cat "$CLAUDE_LOG")"
 config '{}'
+# YS: a pull request that another one supersedes is closed (#821), its branch kept: a chain leaves only the newest open,
+# and the comment links it; one with a review is told its discussion goes on; a loop of claims closes nothing.
+boardx "87:In review:S:P1 next"
+prs_reset
+pr 190 feat/87-x sha190 clean
+PRBODY="Supersedes #190" pr 191 feat/87-x-r2 sha191 clean
+PRBODY=$'Closes #87\nSupersedes #191' pr 192 feat/87-x-r3 sha192 clean
+pr 193 feat/88-x sha193 clean
+PRBODY="Supersedes #193" pr 194 feat/88-x-r2 sha194 clean
+PRBODY="Supersedes #196" pr 195 feat/89-a sha195 clean
+PRBODY="Supersedes #195" pr 196 feat/89-b sha196 clean
+echo 1 >"$FIX/reviews-193"
+fresh
+once || fail "YS: serve failed: $(cat "$work/out")"
+for n in 190 191 193; do [ -f "$FIX/closed-$n" ] || fail "YS: #$n not closed: $(grep PATCH "$GH_LOG")"; done
+for n in 192 194 195 196; do [ ! -f "$FIX/closed-$n" ] || fail "YS: #$n closed: $(cat "$work/out")"; done
+grep -q 'issues/190/comments.*Superseded by #192' "$GH_LOG" || fail "YS: #190 does not link the newest: $(grep comments "$GH_LOG")"
+grep -q 'issues/191/comments.*Superseded by #192' "$GH_LOG" || fail "YS: #191 does not link the newest: $(grep comments "$GH_LOG")"
+grep -q 'issues/193/comments.*discussion here continues on #194' "$GH_LOG" || fail "YS: #193 is not told its discussion goes on: $(grep comments "$GH_LOG")"
+grep -q 'issues/190/comments.*discussion' "$GH_LOG" && fail "YS: #190 has no discussion: $(grep comments "$GH_LOG")"
+grep -q 'git.*push.*--delete\|refs/heads/feat/87-x -X DELETE' "$GH_LOG" && fail "YS: a branch was deleted: $(cat "$GH_LOG")"
+rm -f "$FIX/reviews-193"
 
 # Z: the trust gate (#427). A Ready ticket is never launched when its author is not a collaborator, or when it
 # carries `triage`, unless a collaborator qualified it (`qualified`); the same ticket goes once it is trusted.

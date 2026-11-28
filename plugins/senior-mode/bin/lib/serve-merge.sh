@@ -84,6 +84,32 @@ serve_done() {
   fault_point after-done
 }
 
+# The open pull requests that another one supersedes (#821): a line `Supersedes #<old>`, judged like the hygiene report
+# of `status` (a trusted claimant, no loop). Each is closed with a comment that links the newest of its chain; one that
+# already has a review or a comment is told its discussion goes on there. The branch is kept. $1 is the open pull
+# requests (REST); prints them without the ones closed.
+# shellcheck disable=SC2016 # a jq program, not shell
+serve_superseded() {
+  local prs=$1 n newest talk body closed=()
+  while IFS=$'\t' read -r n newest; do
+    [ -n "$n" ] || continue
+    talk=$( { gh_retry api "repos/$RUN_SLUG/pulls/$n" --jq '(.comments // 0) + (.review_comments // 0)' || echo 0; } | head -n 1)
+    [ "$(gh_retry api "repos/$RUN_SLUG/pulls/$n/reviews" --jq length 2>/dev/null || echo 0)" = 0 ] || talk=1
+    body="Superseded by #$newest, which carries this work on; this pull request is closed and its branch kept."
+    [ "${talk:-0}" = 0 ] || body="$body The discussion here continues on #$newest."
+    gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="$body" >/dev/null || true
+    if gh_retry api "repos/$RUN_SLUG/pulls/$n" -X PATCH -f state=closed >/dev/null; then
+      closed+=("$n")
+      echo "serve: pull request #$n closed, superseded by #$newest" >&2
+    else
+      echo "serve: could not close pull request #$n, superseded by #$newest" >&2
+    fi
+  done < <(jq -r "$HYGIENE_DEF"'superseded([.[] | {number, title, body, draft, author: .user.login, association: .author_association,
+      fork: ((.head.repo.full_name // "") != (.base.repo.full_name // ""))}])[] | select(.act) | [.number, .newest] | @tsv' <<<"$prs")
+  jq -c --argjson c "$(printf '%s\n' "${closed[@]}" | jq -sc 'map(select(. != null))' 2>/dev/null || echo '[]')" \
+    'map(select(.number | IN($c[]) | not))' <<<"$prs"
+}
+
 # A pull request that merged while serve was down, or died before it set the Status (spec 373, section 2): a ticket In
 # review whose branch (or `Closes #<n>`) has a merged pull request and no open one is Done now, whether or not a queued-<pr>
 # file remembers it, and its worktree is cleaned. $1 is the board, $2 the open pull requests. Read from GitHub at every poll.

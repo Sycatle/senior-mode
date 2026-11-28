@@ -681,6 +681,10 @@ command, not a model, applies these bounds:
   not hold there anyway.
 - **Proof:** a session counts as delivered only if a pull request is open for its branch, or for the ticket (a body line
   `Closes #<n>`, `Fixes`, `Resolves` or `Supersedes #<n>`: the fix may have gone to a `-r2` branch).
+- **Superseded pull requests:** at each poll `serve` closes an open pull request that a trusted author's open pull request
+  supersedes (`Supersedes #<n>`). In a chain only the newest stays open and the comment names it; a loop of claims
+  closes nothing; the branch is kept. A pull request with reviews or comments is told the discussion continues on the
+  newest.
 - **Merge** ([ADR 0034](../adr/0034-autonomous-by-default.md), which supersedes ADR 0008 in part): on by default;
   `autonomy.merge: false` stops at the reviewed pull request. A pull request merges (`gh pr merge --rebase`) only when `senior-mode/ci`,
   `senior-mode/review` and `senior-mode/security` are all `success` on its head, it has no `needs-human` label, the

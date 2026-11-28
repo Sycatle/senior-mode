@@ -1762,7 +1762,18 @@ printf 'src/ok.ts\t200\n' >"$FIX/files-166"
 printf '%s\n' '[{"commit": {"message": "feat: both\n\nRefs #66"}}]' >"$FIX/commits-166.json"
 PRBODY=$'Closes #66\nCloses #67' pr 166 feat/66-x "$sha66" clean
 fresh
+# A ticket with no commit is a mechanical gap (#817): the ticket session resumes with the gap and its fix, no needs-human.
+session 66-sonnet-ticket delivered pr:166
 once || fail "X: serve failed: $(cat "$work/out")"
+grep -q '^pr merge' "$GH_LOG" && fail "X: merged a batch without a commit for #67"
+grep -q '^app-66 sonnet run=1 role=ticket$' "$CLAUDE_LOG" || fail "X: the gap did not resume the ticket session: $(cat "$CLAUDE_LOG") $(cat "$work/out")"
+{ grep -q 'no commit references #67' "$state/66.prompt" && grep -q 'Refs #n' "$state/66.prompt"; } || fail "X: the prompt lacks the gap or its fix: $(cat "$state/66.prompt")"
+grep -q 'issues/166/labels' "$GH_LOG" && fail "X: a mechanical gap got needs-human: $(cat "$GH_LOG")"
+# Its rounds used up (autonomy.fixRounds 0 here): needs-human, with the gap named.
+config '{"fixRounds": 0}'
+fresh
+once || fail "X: serve failed: $(cat "$work/out")"
+config '{}'
 grep -q '^pr merge' "$GH_LOG" && fail "X: merged a batch without a commit for #67"
 grep -q 'issues/166/comments.*no commit references #67' "$GH_LOG" || fail "X: the missing ticket is not named: $(grep 'issues/166' "$GH_LOG")"
 printf '%s\n' '[{"commit": {"message": "feat: a\n\nRefs #66"}}, {"commit": {"message": "feat: b\n\nCloses #67"}}]' >"$FIX/commits-166.json"
@@ -2139,10 +2150,14 @@ once || fail "AD: serve failed: $(cat "$work/out")"
 grep -q '^app-96 sonnet run=1 role=ticket$' "$CLAUDE_LOG" || fail "AD: the feature ticket session did not resume: $(cat "$CLAUDE_LOG")"
 grep -q 'red-tests verify 96' "$state/96.prompt" || fail "AD: the retry prompt does not name the proof: $(cat "$state/96.prompt")"
 grep -q '^pr merge 196' "$GH_LOG" && fail "AD: a feature pull request with no red tests was merged"
-[ -f "$state/red-retry-96" ] || fail "AD: the retry is not counted"
+[ "$(cat "$state/gap-retry-96")" = 1 ] || fail "AD: the retry is not counted"
 grep -q 'issues/196/labels' "$GH_LOG" && fail "AD: needs-human before the retry"
+# autonomy.fixRounds (default 2, #817): a second round, then a person.
 once || fail "AD: serve failed: $(cat "$work/out")"
-grep -q '^app-96 ' "$CLAUDE_LOG" && fail "AD: a second retry: $(cat "$CLAUDE_LOG")"
+grep -q '^app-96 sonnet' "$CLAUDE_LOG" || fail "AD: no second round: $(cat "$CLAUDE_LOG")"
+grep -q 'issues/196/labels' "$GH_LOG" && fail "AD: needs-human before the second round"
+once || fail "AD: serve failed: $(cat "$work/out")"
+grep -q '^app-96 ' "$CLAUDE_LOG" && fail "AD: a third retry: $(cat "$CLAUDE_LOG")"
 grep -q 'issues/196/labels.*needs-human' "$GH_LOG" || fail "AD: no needs-human after the retry: $(cat "$GH_LOG")"
 grep -q 'Waiting for a human.*pull request #196, not ready: no red-tests record for #96 (feature)' "$work/out" || fail "AD: not reported: $(cat "$work/out")"
 grep -q '^pr merge 197' "$GH_LOG" || fail "AD: a chore pull request needs no red tests: $(grep '^pr ' "$GH_LOG")"

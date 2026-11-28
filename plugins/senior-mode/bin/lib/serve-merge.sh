@@ -330,8 +330,12 @@ serve_merge() {
     # github.protection local (ADR 0032): GitHub has no up-to-date rule to report it, run_blocker does.
     state=behind
   elif [ -n "$reason" ]; then
-    # Red tests missing (#306): the ticket session is resumed once to prove them; a second time is a person's.
-    case $reason in "not ready: no red-tests record"*) serve_red_retry "$t" "$pr" "$ref" "$reason" && return 0 ;; esac
+    # A mechanical gap (#306, #817): the ticket session is resumed to fix it, autonomy.fixRounds times; then it is a person's.
+    if serve_gap_fix "$reason" >/dev/null; then
+      serve_gap_retry "$t" "$pr" "$ref" "$reason" || rc=$?
+      [ "$rc" -ne 0 ] || return 0
+      [ "$rc" -ne 2 ] || return 1
+    fi
     serve_note "w$pr" "#$t ${RUN_TITLE[$t]:-}: pull request #$pr, $reason"
     serve_permanent "$reason" && serve_stuck "$t" "$pr" "$reason"
     return 1

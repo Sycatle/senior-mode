@@ -781,7 +781,9 @@ and still merges. The other rules below block.
 - **Spike** (#321): the pull request of a `type:spike` ticket may change files under `docs/` only (the note, an ADR,
   the framed tickets); any other file is named and the pull request is not ready.
 
-Under `serve` a pull request that is not ready is not merged: it gets `needs-human` with the numbers, like any
+Under `serve` a pull request that is not ready is not merged. A mechanical gap (no red-tests record, a ticket with no
+commit, an unimplemented red skeleton) resumes the ticket session with the gap and the command that fixes it,
+`autonomy.fixRounds` times (2); after that, or for any other reason, it gets `needs-human` with the numbers, like any
 blocker that no later poll lifts. A ticket whose Size cannot be read is only logged and retried.
 
 ### Framing raw ideas

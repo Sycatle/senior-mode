@@ -459,6 +459,7 @@
         "maxTickets": { "type": "integer", "minimum": 0, "description": "Tickets per run. 0 (the default) means no cap." },
         "parallel": { "type": "integer", "minimum": 1, "description": "Tickets worked on at once, and the number of session slots (default 3)." },
         "maxConsecutiveFailures": { "type": "integer", "minimum": 1, "description": "Failed tickets in a row after which the circuit breaker opens (default 3)." },
+        "fixRounds": { "type": "integer", "minimum": 0, "description": "Times serve resumes a ticket session on a mechanical gap of its pull request (a missing red-tests record, a ticket with no commit, an unimplemented red skeleton) before it is needs-human (default 2)." },
         "merge": { "type": "boolean", "description": "Whether a pull request that passes every bound is merged (default true; false stops at the reviewed pull request)." },
         "escalate": { "type": "boolean" },
         "sessionTimeout": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes. A value a project sets applies to every Size; unset, autonomy.sessionTimeoutBySize decides (the default shown is the M one)." },

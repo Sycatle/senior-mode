@@ -131,6 +131,8 @@ done
 . "$LIB/serve-frame.sh"
 # shellcheck source=lib/serve-duties.sh
 . "$LIB/serve-duties.sh"
+# shellcheck source=lib/serve-config.sh
+. "$LIB/serve-config.sh"
 # shellcheck source=lib/demo.sh
 . "$LIB/demo.sh"
 

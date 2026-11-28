@@ -31,9 +31,9 @@ statusline() {
 # The command of the status line setup writes. A plugin cannot ship a status line, and the plugin's
 # directory changes with every version, so the command looks the script up each time: the install
 # path in Claude Code's plugin registry, else the newest version in its plugin cache; nothing is
-# printed when the plugin is not installed.
+# printed on stdout when the plugin is not installed, and stderr names the registry file it read.
 # shellcheck disable=SC2016 # a command for the project's settings, not for this shell
-STATUSLINE_COMMAND='b=$(jq -r '\''[.plugins | to_entries[] | select(.key | startswith("senior-mode@")) | .value[].installPath] | last // empty'\'' "$HOME/.claude/plugins/installed_plugins.json" 2>/dev/null)/bin/senior-mode; [ -x "$b" ] || b=$(ls -d "$HOME"/.claude/plugins/cache/*/senior-mode/*/bin/senior-mode 2>/dev/null | sort -V | tail -1); [ -x "$b" ] && exec "$b" statusline; exit 0'
+STATUSLINE_COMMAND='f="$HOME/.claude/plugins/installed_plugins.json"; b=$(jq -r '\''[.plugins | to_entries[] | select(.key | startswith("senior-mode@")) | .value[].installPath] | last // empty'\'' "$f" 2>/dev/null); [ -z "$b" ] || b=$b/bin/senior-mode; [ -x "$b" ] || b=$(ls -d "$HOME"/.claude/plugins/cache/*/senior-mode/*/bin/senior-mode 2>/dev/null | sort -V | tail -1); [ -x "$b" ] && exec "$b" statusline; echo "senior-mode: plugin not found: no senior-mode@* install path in $f, nothing in the plugin cache" >&2; exit 0'
 
 # Writes the status line of the project into .claude/settings.json. A status line of the project's
 # own is kept; ours is refreshed. A project setting hides the user's own status line in this project.

@@ -127,11 +127,16 @@ git_bound() {
 # Runs gh (bounded, gh_bound), retrying up to 3 times with a growing pause when GitHub fails transiently (#21) or does
 # not answer in time (#382); any other error fails at once. SENIOR_MODE_RETRY_DELAY scales the pause (seconds, default 1).
 gh_retry() {
-  local attempt err out
+  local attempt err out input=""
   err=$(mktemp)
+  # `--input -` reads stdin, which the first attempt empties: kept in a file, every attempt sends the same body (else the
+  # second one reaches GraphQL with no query: "A query attribute must be specified and must be a string").
+  case " $* " in
+    *" --input - "*) input=$(mktemp); cat >"$input" ;;
+  esac
   for attempt in 1 2 3 4; do
-    if out=$(gh_bound "$@" 2>"$err"); then
-      rm -f "$err"
+    if if [ -n "$input" ]; then out=$(gh_bound "$@" 2>"$err" <"$input"); else out=$(gh_bound "$@" 2>"$err"); fi; then
+      rm -f "$err" ${input:+"$input"}
       [ -z "$out" ] || printf '%s\n' "$out"
       return 0
     fi
@@ -142,7 +147,7 @@ gh_retry() {
     sleep $((attempt * ${SENIOR_MODE_RETRY_DELAY:-1}))
   done
   cat "$err" >&2
-  rm -f "$err"
+  rm -f "$err" ${input:+"$input"}
   return 1
 }
 

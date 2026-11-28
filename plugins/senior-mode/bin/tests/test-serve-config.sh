@@ -13,7 +13,7 @@ failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
 set -e
-for m in common config workflow state serve serve-launch serve-config; do . "$LIB/$m.sh"; done
+for m in common config org workflow state serve serve-launch serve-config; do . "$LIB/$m.sh"; done
 set +e
 # shellcheck disable=SC1091
 . "$LIB/status.d/serveconfig.sh"

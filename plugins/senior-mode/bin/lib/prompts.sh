@@ -525,15 +525,21 @@ can fail without the change).
 PROMPT
 }
 
-# The task of the integrator session (#151): $4 the old pull request and branch $3, to resolve on branch $5.
+# The task of the integrator session (#151): $4 the old pull request and branch $3, to resolve on branch $5. With $6, the
+# files in conflict of a rebase serve already started and left stopped (#818: $RUN_BASE changed a file the sandbox keeps
+# read-only).
 serve_integrator_prompt() {
+  local how="Rebase this branch onto $RUN_BASE, resolve the
+conflicts"
+  [ -z "${6:-}" ] || how="serve already started the rebase of this branch onto $RUN_BASE
+and it stopped on conflicts in $6: do not restart nor abort it. Resolve the conflicts, \`git add\` them and
+\`git rebase --continue\` until the rebase is done, each time"
   cat <<PROMPT
 You are the integrator session (SENIOR_MODE_ROLE=integrator) of senior-mode serve on $RUN_SLUG, in this
 worktree, on branch $5, which starts from branch $3 of pull request #$4 (ticket #$1 "$2"). Nobody will answer
 questions.
 
-Pull request #$4 is approved but conflicts with $RUN_BASE. Rebase this branch onto $RUN_BASE, resolve the
-conflicts keeping the intent of both sides and the behaviour the tests expect, then \`senior-mode check\` on a
+Pull request #$4 is approved but conflicts with $RUN_BASE. $how keeping the intent of both sides and the behaviour the tests expect, then \`senior-mode check\` on a
 clean tree, push the branch $5 and open a pull request from the template with \`Closes #$1\` and, on a line
 of its own in the body, \`Supersedes #$4\`; then \`senior-mode publish\`. Do not close #$4, do not merge, do not
 set senior-mode/review (a reviewer session reviews the new pull request). If the conflict is a decision

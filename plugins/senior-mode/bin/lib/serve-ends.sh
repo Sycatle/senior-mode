@@ -40,6 +40,7 @@ serve_patterns() {
     main-red) echo 'main is red|red on main|base branch is red|fails on a clean checkout of main' ;;
     startup) echo 'still loading your organization' ;;
     apierror) echo 'No messages returned from query|API Error|api_error|Error: .*\bAPI\b' ;;
+    readonly) echo '\.claude/settings(\.local)?\.json.*(read-only file system|operation not permitted|permission denied)|(read-only file system|operation not permitted|permission denied).*\.claude/settings(\.local)?\.json' ;;
     transient) echo 'EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|getaddrinfo|socket hang up|could not resolve host|temporary failure in name resolution|network is unreachable|unable to connect|connection error|fetch failed|error connecting to api\.|API Error: (429|5[0-9][0-9])|HTTP 5[0-9][0-9]|overloaded_error|\boverloaded\b|"type": ?"api_error"|internal server error|bad gateway|service unavailable|gateway time-?out|still loading your organization|cannot allocate memory|ENOMEM|(connection|request|operation|gh|git|API) (call )?timed out' ;;
   esac
 }
@@ -113,6 +114,19 @@ serve_classify() {
   local n=$1 outcome code text why cause="" life re c
   outcome=$(cat "$RUN_DIR/$n.outcome" 2>/dev/null) || outcome=""
   code=$(cat "$RUN_DIR/$n.exit" 2>/dev/null) || code=gone
+  # A session that could not write a file the sandbox keeps read-only, as a rebase over it does (#818), whatever it
+  # said after (`outgrown`, `failed: environment:`): `readonly`, the daemon rebases (serve_readonly_end).
+  if ! grep -qiE '^(#[0-9]+ )?delivered' <<<"$outcome"; then
+    re=$(serve_patterns readonly)
+    why=$({
+      printf '%s\n' "$outcome"
+      tail -c 8000 "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" 2>/dev/null
+    } | grep -iE "$re" | head -n 1 | cut -c1-200) || why=""
+    if [ -n "$why" ]; then
+      echo "readonly||$why"
+      return 0
+    fi
+  fi
   if [ -n "$outcome" ]; then
     if ! grep -qiE '(^|^#[0-9]+ )failed: environment:' <<<"$outcome"; then
       echo "ticket||"
@@ -188,6 +202,7 @@ serve_end() {
       serve_api_error "$n" "$why"
       return 0
       ;;
+    readonly) serve_readonly_end "$n" "$why" && return 0 ;;
   esac
   serve_settled "$n"
   if diag=$(serve_probe_cheap); then
@@ -212,8 +227,23 @@ serve_vanished() {
     environment) serve_environment "$n" "$cause" "#$n: ${why:-the session ended on an environment problem}" ;;
     transient) serve_transient "$n" "$cause" "$why" ;;
     api-error) serve_api_error "$n" "$why" ;;
+    readonly) serve_readonly_end "$n" "$why" ;;
     *) return 1 ;;
   esac
+}
+
+# A session of the ticket $1 that stopped on a file the sandbox keeps read-only ($2 the line, #818): neither an environment
+# problem nor the ticket's failure. With an open pull request the ticket goes In review on it, recorded as delivered: the
+# merge pass rebases it, outside the sandbox when the base changed such a file (serve_daemon_rebase). Returns 1 when the
+# ticket has no open pull request: its end is then read as the ticket's.
+serve_readonly_end() {
+  local n=$1 why=$2 pr
+  pr=$(run_pulls_by_ticket "$n" | jq -r '.[0].number // empty' 2>/dev/null) || pr=""
+  [ -n "$pr" ] || return 1
+  serve_settled "$n"
+  run_record "$n" delivered ""
+  run_review "$n"
+  echo "#$n: the session could not write a file the sandbox keeps read-only ($why); pull request #$pr goes on, serve rebases it"
 }
 
 # A session of the ticket $1 that ended on an API error with no verdict (#819: `Error: No messages returned from query`,

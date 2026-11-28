@@ -94,7 +94,8 @@ case "$*" in
     echo "$*" >>"$FIX/pr-created"
     br=$(sed -E 's#.* head=([^ ]+) .*#\1#' <<<"${*//$'\n'/ }")
     n=$(sed -E 's#^[a-z]+/([0-9]+)-.*#\1#' <<<"$br")
-    echo "[{\"number\": $((n + 100)), \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": []}]" >"$FIX/pulls-$n" ;;
+    echo "[{\"number\": $((n + 100)), \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": []}]" >"$FIX/pulls-$n"
+    echo "{\"number\": $((n + 100))}" | respond ;;
   "api repos/acme/app/pulls/"*"/reviews"*) { cat "$FIX/reviews-$(sed -E 's#.*/pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" 2>/dev/null || echo 0; } ;;
   "api repos/acme/app/pulls/"[0-9]*) cat "$FIX/pull-$(sed -E 's#^api repos/acme/app/pulls/([0-9]+).*#\1#' <<<"$*").json" | respond ;;
   "api repos/acme/app/pulls?head="*)
@@ -1986,6 +1987,66 @@ grep -q 'issues/193/comments.*discussion here continues on #194' "$GH_LOG" || fa
 grep -q 'issues/190/comments.*discussion' "$GH_LOG" && fail "YS: #190 has no discussion: $(grep comments "$GH_LOG")"
 grep -q 'git.*push.*--delete\|refs/heads/feat/87-x -X DELETE' "$GH_LOG" && fail "YS: a branch was deleted: $(cat "$GH_LOG")"
 rm -f "$FIX/reviews-193"
+
+# YR: main changed a file the session sandbox keeps read-only (#818). serve rebases the branch itself: clean, it pushes the
+# next free -rN, opens the pull request with `Supersedes #<old>` and closes the old one, no session, no needs-human; a
+# conflict is left stopped for the integrator, with the files named; a conflict in a protected path is a person's.
+main_commit() { git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "$1" && git -C "$repo" push -q origin main; }
+boardx "83:In review:S:P1 next"
+prs_reset
+sha83=$(mkbranch feat/83-x f83.txt)
+gitx push -q origin "$sha83:refs/heads/feat/83-x-r2"
+base78=$(gitx rev-parse origin/main)
+mkdir -p "$repo/.claude"
+echo '{"enabledPlugins": {"senior-mode@senior-mode": true}, "env": {"X": "1"}}' >"$repo/.claude/settings.json"
+main_commit "chore: settings"
+pr 283 feat/83-x "$sha83" dirty
+green "$sha83"
+rm -f "$FIX/pr-created"
+fresh
+once || fail "YR: serve failed: $(cat "$work/out")"
+grep -q '^app-' "$CLAUDE_LOG" && fail "YR: a session was started for a clean rebase: $(cat "$CLAUDE_LOG")"
+grep -q 'head=feat/83-x-r3' "$FIX/pr-created" || fail "YR: not pushed to the next free -rN: $(cat "$FIX/pr-created" 2>&1)"
+grep -q 'Supersedes #283' "$FIX/pr-created" || fail "YR: the new pull request does not supersede the old: $(cat "$FIX/pr-created")"
+git -C "$repo" ls-remote --exit-code -q origin refs/heads/feat/83-x-r3 >/dev/null || fail "YR: feat/83-x-r3 not pushed"
+git -C "$repo" merge-base --is-ancestor origin/main origin/feat/83-x-r3 || fail "YR: feat/83-x-r3 is not on main"
+[ -f "$FIX/closed-283" ] || fail "YR: the old pull request is not closed"
+grep -q 'rebased by serve' "$work/out" || fail "YR: not said: $(cat "$work/out")"
+grep -q 'issues/283/labels\|issues/83/labels' "$GH_LOG" && fail "YR: a clean rebase got needs-human: $(cat "$work/out")"
+# A conflict: the rebase is left stopped for the integrator, which is told the files.
+boardx "78:In review:S:P1 next"
+prs_reset
+gitx checkout -q -B feat/78-x "$base78"
+echo branch >"$scratch/clash.txt" && gitx add clash.txt && gitx commit -q -m "feat: clash" && gitx push -q -f origin feat/78-x
+sha78=$(gitx rev-parse HEAD)
+echo main >"$repo/clash.txt"
+main_commit "feat: clash on main"
+pr 278 feat/78-x "$sha78" dirty
+green "$sha78"
+session 78-opus-integrator delivered pr:378
+fresh
+once || fail "YR: serve failed: $(cat "$work/out")"
+grep -q '^app-78-r2 opus run=1 role=integrator$' "$CLAUDE_LOG" || fail "YR: a conflict starts no integrator: $(cat "$CLAUDE_LOG") $(cat "$work/out")"
+grep -q 'stopped on conflicts in clash.txt' "$state/78.prompt" || fail "YR: the integrator is not told the stopped rebase: $(cat "$state/78.prompt")"
+# The same conflict in a protected path: needs-human, no session.
+PROT="clash.txt" config '{}'
+fresh
+once || fail "YR: serve failed: $(cat "$work/out")"
+grep -q '^app-' "$CLAUDE_LOG" && fail "YR: a protected conflict started a session: $(cat "$CLAUDE_LOG")"
+grep -q 'issues/278/comments.*protected path (clash.txt)' "$GH_LOG" || fail "YR: the protected conflict is not a person's: $(grep issues/278 "$GH_LOG")"
+config '{}'
+# A session that stops on the read-only file is not an environment problem: nothing is held, its pull request goes on.
+boardx "79:Ready:S:P1 next"
+prs_reset
+PRBODY="Closes #79" pr 179 feat/79-x sha179 clean
+session 79-sonnet "outgrown: error: unable to unlink old '.claude/settings.json': Read-only file system"
+fresh
+once || fail "YR: serve failed: $(cat "$work/out")"
+grep -q '#79: the session could not write a file the sandbox keeps read-only' "$work/out" || fail "YR: not read as the read-only file: $(cat "$work/out")"
+[ ! -s "$state/held" ] || fail "YR: launches are held: $(cat "$state/held")"
+grep -q 'item-edit.*--single-select-option-id o3' "$GH_LOG" || fail "YR: #79 not In review: $(grep item-edit "$GH_LOG")"
+grep -q 'issues/79/labels' "$GH_LOG" && fail "YR: #79 got needs-human: $(cat "$work/out")"
+git -C "$repo" rm -q .claude/settings.json clash.txt && main_commit "chore: drop the YR files"
 
 # Z: the trust gate (#427). A Ready ticket is never launched when its author is not a collaborator, or when it
 # carries `triage`, unless a collaborator qualified it (`qualified`); the same ticket goes once it is trusted.

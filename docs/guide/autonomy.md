@@ -469,7 +469,11 @@ review is requested. When the tree of the new head (`git rev-parse <head>^{tree}
 with `senior-mode/ci` success, check does not run: the status is carried over to the new head with a description naming the
 tree and the commit, publish only adds the security status, and one comment on the pull request says which tree, which
 commit and that no check ran. A conflict starts an Opus `integrator` session on `<branch>-r2` (`-r3` once more, then
-`needs-human`), whose pull request supersedes and closes the old one. An M ticket without recorded red tests gets a
+`needs-human`), whose pull request supersedes and closes the old one. When the base changed a file the session sandbox
+keeps read-only (`.claude/settings.json`, `.claude/settings.local.json`), `serve` rebases the branch itself on the next
+free `-rN`: clean, it pushes it and opens the pull request with `Supersedes #<old>`, with no session; on a conflict it
+leaves the rebase stopped for the integrator, and a conflict in a protected path is `needs-human`. A session that stops
+on such a file is neither an environment problem nor a failure: its ticket goes back In review on its pull request. An M ticket without recorded red tests gets a
 `test-author` session before its ticket session. A pull request that can never merge on its own (`autonomy.merge`
 off, `github.protection` none, a protected zone, a pull request that is not ready) gets `needs-human` on itself and its ticket, a comment with the reason
 and one [alert](#alerts), then is left alone and listed by `status` under "Decisions"; a blocker that a

@@ -290,7 +290,7 @@ serve_rebase() {
 # on the branch <branch>-r2 (-r3 the second time), in a worktree of its own, and opens a pull request that says
 # "Supersedes #<old>". A resolution that was tried twice is a person's. Returns 0 when a session started.
 serve_conflict() {
-  local t=$1 pr=$2 ref=$3 base=$3 k=2 new wt
+  local t=$1 pr=$2 ref=$3 base=$3 k=2 new wt ro stopped="" rc=0
   if [[ $ref =~ ^(.*)-r([0-9]+)$ ]]; then
     base=${BASH_REMATCH[1]}
     k=$((BASH_REMATCH[2] + 1))
@@ -299,9 +299,16 @@ serve_conflict() {
     serve_needs_human "$t" "$pr" "it conflicts with $RUN_BASE again after the integrator resolved it twice"
     return 1
   fi
-  serve_can_launch "$t" || return 1
-  new=$base-r$k
   git_bound fetch -q origin 2>/dev/null || true
+  ro=$(serve_readonly_changed "$ref")
+  [ -n "$ro" ] || serve_can_launch "$t" || return 1
+  # The next free -rN: a branch an earlier attempt pushed is not overwritten.
+  while git_bound ls-remote --exit-code -q origin "refs/heads/$base-r$k" >/dev/null 2>&1 && [ "$k" -le 3 ]; do k=$((k + 1)); done
+  if [ "$k" -gt 3 ]; then
+    serve_needs_human "$t" "$pr" "it conflicts with $RUN_BASE and every branch up to $base-r3 is taken"
+    return 1
+  fi
+  new=$base-r$k
   wt=$(worktree_path "$RUN_ROOT" "$t-r$k")
   git worktree remove --force "$wt" 2>/dev/null || true
   git branch -D -q "$new" 2>/dev/null || true
@@ -309,14 +316,80 @@ serve_conflict() {
     serve_needs_human "$t" "$pr" "it conflicts with $RUN_BASE and a worktree for the integrator could not be opened on $new"
     return 1
   fi
+  if [ -n "$ro" ]; then
+    serve_daemon_rebase "$t" "$pr" "$ref" "$new" "$wt" "$ro" || rc=$?
+    [ "$rc" -eq 3 ] || return "$rc"
+    stopped=$(git -C "$wt" diff --name-only --diff-filter=U | paste -sd, -)
+    serve_can_launch "$t" || {
+      git -C "$wt" rebase --abort 2>/dev/null || true
+      return 1
+    }
+  fi
   RUN_ROLE[$t]=integrator
   unset 'RUN_CWD[$t]'
   RUN_WT[$t]=$wt
   RUN_BRANCH[$t]=$new
   state_put "$RUN_DIR/$t.oldpr" "$pr"
-  serve_integrator_prompt "$t" "${RUN_TITLE[$t]:-}" "$ref" "$pr" "$new" | state_write "$RUN_DIR/$t.prompt"
+  serve_integrator_prompt "$t" "${RUN_TITLE[$t]:-}" "$ref" "$pr" "$new" "$stopped" | state_write "$RUN_DIR/$t.prompt"
   echo "#$t: pull request #$pr conflicts with $RUN_BASE; the integrator resolves it on $new"
   if run_launch "$t" opus; then running+=("$t"); fi
+}
+
+# The files the session sandbox keeps read-only (Claude Code write-protects its settings files): a session cannot
+# rebase a branch over a change of one of them (#818).
+SANDBOX_READONLY_RE='^\.claude/settings(\.local)?\.json$'
+
+# The read-only files (SANDBOX_READONLY_RE) that $RUN_BASE changed since the branch $1 left it, one per line.
+serve_readonly_changed() {
+  local mb
+  mb=$(git merge-base "$RUN_BASE" "origin/$1" 2>/dev/null) || return 0
+  git -c core.quotePath=false diff --name-only "$mb" "$RUN_BASE" 2>/dev/null | grep -E "$SANDBOX_READONLY_RE" || true
+}
+
+# The rebase of the pull request $2 (ticket $1, branch $3) that a session cannot do, because $RUN_BASE changed a file it
+# keeps read-only ($6): serve does it in the worktree $5 of the branch $4 (#818), outside any sandbox. Clean: the branch is
+# pushed, a pull request with `Supersedes #$2` opened (its title and body carried over), the old one closed, and the new
+# head is checked and published like a server rebase (serve_requalify); the ticket goes on without a person. A conflict in
+# a protected path is a person's. Returns 3 for any other conflict: the rebase is left stopped in $5 for the integrator,
+# the read-only files already written. Returns 1 when it gave the pull request to a person, 0 when it rebased it.
+serve_daemon_rebase() {
+  local t=$1 pr=$2 ref=$3 new=$4 wt=$5 ro=$6 files prot old sha pull title body newpr
+  echo "#$t: $RUN_BASE changed $(paste -sd, - <<<"$ro"), which a session cannot write; serve rebases pull request #$pr itself"
+  if ! git -C "$wt" -c core.hooksPath=/dev/null rebase -q "$RUN_BASE" >"$SERVE_DIR/$t.rebase" 2>&1; then
+    files=$(git -C "$wt" diff --name-only --diff-filter=U)
+    if [ -z "$files" ]; then
+      git -C "$wt" rebase --abort 2>/dev/null || true
+      serve_needs_human "$t" "$pr" "serve could not rebase it on $RUN_BASE: $(head -n 1 "$SERVE_DIR/$t.rebase")"
+      return 1
+    fi
+    prot=$(protected_match "$(jq -c '.protected // []' "$(config_file)" 2>/dev/null || echo '[]')" <<<"$files" | paste -sd, -)
+    if [ -n "$prot" ]; then
+      git -C "$wt" rebase --abort 2>/dev/null || true
+      serve_needs_human "$t" "$pr" "its rebase on $RUN_BASE conflicts in a protected path ($prot)"
+      return 1
+    fi
+    return 3
+  fi
+  old=$(git rev-parse "origin/$ref") sha=$(git -C "$wt" rev-parse HEAD)
+  if ! git_bound -C "$wt" push -q -u origin "$new" 2>>"$SERVE_DIR/$t.rebase"; then
+    serve_needs_human "$t" "$pr" "serve rebased it on $RUN_BASE but could not push $new: $(tail -n 1 "$SERVE_DIR/$t.rebase")"
+    return 1
+  fi
+  pull=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr") || pull='{}'
+  title=$(jq -r '.title // empty' <<<"$pull")
+  body=$(jq -r '.body // ""' <<<"$pull" | grep -viE '^supersedes +#[0-9]+' || true)
+  body=$(printf '%s\n\nSupersedes #%s\n' "$body" "$pr")
+  if ! newpr=$(gh_retry api "repos/$RUN_SLUG/pulls" -X POST -f title="${title:-${RUN_TITLE[$t]:-#$t}}" -f head="$new" \
+    -f base="${RUN_BASE#origin/}" -f body="$body" --jq '.number // empty') || [ -z "$newpr" ]; then
+    serve_needs_human "$t" "$pr" "serve rebased it on $RUN_BASE as $new but could not open its pull request"
+    return 1
+  fi
+  gh_bound api "repos/$RUN_SLUG/issues/$pr/comments" -f body="Superseded by #$newpr: serve rebased this branch on $RUN_BASE, which changed a file the session sandbox cannot write ($(paste -sd, - <<<"$ro"))." >/dev/null || true
+  gh_retry api "repos/$RUN_SLUG/pulls/$pr" -X PATCH -f state=closed >/dev/null || echo "#$t: could not close pull request #$pr" >&2
+  git worktree remove --force "$wt" 2>/dev/null || true
+  echo "#$t: pull request #$newpr supersedes #$pr, rebased by serve"
+  serve_requalify "$t" "$newpr" "$old" "$sha" "$new"
+  return 0
 }
 
 # The review of an approved pull request $2 (ticket $1, head $3, branch $4): merged by the integrator pass. Returns

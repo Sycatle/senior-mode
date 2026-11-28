@@ -1010,6 +1010,22 @@ wait "$pid" 2>/dev/null || true
 run status --watch --json && fail "--watch --json accepted"
 [ "$(git -C "$repo" status --porcelain | wc -l)" -eq 0 ] || fail "watch left changes in the tree"
 
+# #822: a ticket labelled interactive (its Paths reach a path run sessions cannot write) is never picked, and `status` lists it under
+# "Deliver interactively".
+cp "$FIX/page-first.json" "$FIX/page-first.keep"
+page "" "$(jq -c '. + [.[0] | .fieldValues.nodes = [{}, {name: "Ready", field: {name: "Status"}}, {name: "P0 now", field: {name: "Priority"}}, {name: "S", field: {name: "Size"}}]
+  | .content.number = 60 | .content.title = "Wire the hook" | .content.labels = {nodes: [{name: "interactive"}]}]' <<<"$items")" >"$FIX/page-first.json"
+run pick || fail "pick with an interactive ticket failed: $(cat "$work/err")"
+grep -q '^#60' "$work/out" && fail "pick took an interactive ticket: $(cat "$work/out")"
+run status --json || fail "status --json with an interactive ticket failed: $(cat "$work/err")"
+[ "$(json '.interactive')" = '[{"number":60,"title":"Wire the hook"}]' ] || fail "status interactive: $(json '.interactive')"
+run status || fail "status with an interactive ticket failed: $(cat "$work/err")"
+grep -qxF '  #60 Wire the hook' "$work/out" || fail "plain status lacks the interactive heading: $(cat "$work/out")"
+grep -qx 'Deliver interactively (1)' "$work/out" || fail "plain status lacks the interactive heading: $(cat "$work/out")"
+cp "$FIX/page-first.keep" "$FIX/page-first.json"
+run status --json || fail "status --json failed: $(cat "$work/err")"
+[ "$(json 'has("interactive")')" = false ] || fail "status has an interactive key with no such ticket"
+
 # #824: a section file alone adds its key to --json and its line to the text, at its order (here between Next Ready and Release).
 cp -r "$(dirname "$cli")" "$work/bin"
 cat >"$work/bin/lib/status.d/stub.sh" <<'SECTION'

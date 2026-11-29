@@ -318,7 +318,35 @@
     "retro": {
       "type": "object",
       "additionalProperties": false,
-      "properties": { "repeat": { "type": "integer", "minimum": 1, "description": "Tickets with the same cause on the same paths or skill, in the period, that make retro open an improvement ticket." } }
+      "properties": {
+        "repeat": { "type": "integer", "minimum": 1, "description": "Tickets with the same cause on the same paths or skill, in the period, that make retro open an improvement ticket." },
+        "routing": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "minSessions": { "type": "integer", "minimum": 1, "description": "Sessions of a role and size, for the configured model and for the model it is compared with, below which retro proposes no routing change (default 10)." },
+            "rateMargin": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Gain in first-pass review rate, as a fraction (0.1 is ten points), that makes retro propose a stronger model (default 0.1)." },
+            "costMargin": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "Saving in cost per session, as a fraction (0.2 is 20%), with no lower first-pass rate, that makes retro propose a cheaper model (default 0.2)." }
+          }
+        }
+      }
+    },
+    "models": {
+      "type": "array",
+      "description": "Routing rows: the model of a role, at a size. `retro` proposes edits of it as a pull request that a human merges (#365); the plugin reads the rows at launch with the routing table of #406.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model"],
+        "properties": {
+          "role": { "type": "string", "minLength": 1, "description": "A role of the daemon (`implementer`, `reviewer`, ...) or `*`." },
+          "size": { "type": ["string", "array"], "description": "A Size (`S`, `M`, `L`) or a list of them; absent means any." },
+          "type": { "type": ["string", "array"], "description": "A ticket type or a list of them; absent means any." },
+          "model": { "type": "string", "minLength": 1 },
+          "effort": { "type": "string", "minLength": 1 },
+          "tier": { "type": "integer", "minimum": 1, "maximum": 3, "description": "The tier of a model that is not haiku (1), sonnet (2) or opus (3)." }
+        }
+      }
     },
     "architecture": {
       "type": "object",

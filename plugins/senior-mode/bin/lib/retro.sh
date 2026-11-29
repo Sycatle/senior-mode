@@ -35,13 +35,10 @@ retro_runs() {
     escalated: [$l[] | select(.escalated == true or .outcome == "escalated") | {ticket, reason, at}] | sort_by(.ticket)}'
 }
 
-# The tokens of the sessions of the period (#299), from the ledger the session scripts append to
-# (<git common dir>/senior-mode/usage.jsonl, one line per session and model), per ticket and role, with an
-# estimated USD equivalent at the public API prices of lib/prices.json. A model that table does not price
-# keeps its tokens and is listed as unpriced; a date suffix (claude-haiku-4-5-20251001) prices as its model.
+# The price of a model, and the total of a list of ledger lines (tokens, estimated usd, the models with no price), shared with
+# the sessions of the routing proposal (#365). Needs $p, the price table.
 # shellcheck disable=SC2016 # a jq program, not shell
-USAGE_RETRO_JQ='$prices[0] as $p
-  | def price($m): [$p.perMTok | to_entries[]
+USAGE_TOTAL_JQ='def price($m): [$p.perMTok | to_entries[]
       | select(.key as $k | $m == $k or (($m | startswith($k + "-")) and ($m[($k | length) + 1:] | test("^[0-9]{8}$")))) | .value] | first;
   def r4: if . == null then null else . * 10000 | round / 10000 end;
   def total: reduce .[] as $l ({input: 0, output: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, usd: null, unpriced: []};
@@ -51,6 +48,15 @@ USAGE_RETRO_JQ='$prices[0] as $p
         else .usd = (.usd // 0) + ($l.input * $q.input + $l.output * $q.output + $l.cacheRead * $q.cacheRead
           + $l.cacheWrite5m * $q.cacheWrite5m + $l.cacheWrite1h * $q.cacheWrite1h) / 1000000 end)
     | .usd |= r4;
+  '
+
+# The tokens of the sessions of the period (#299), from the ledger the session scripts append to
+# (<git common dir>/senior-mode/usage.jsonl, one line per session and model), per ticket and role, with an
+# estimated USD equivalent at the public API prices of lib/prices.json. A model that table does not price
+# keeps its tokens and is listed as unpriced; a date suffix (claude-haiku-4-5-20251001) prices as its model.
+# shellcheck disable=SC2016 # a jq program, not shell
+USAGE_RETRO_JQ='$prices[0] as $p
+  | '"$USAGE_TOTAL_JQ"'
   [.[] | select(.at >= $since and .at < $until)] as $l
   | {prices: {date: $p.date, source: $p.source},
      tickets: [$l | group_by(.ticket)[] | {ticket: .[0].ticket} + total + {roles: [group_by(.role)[] | {role: .[0].role} + total]}],
@@ -306,6 +312,8 @@ retro() {
   data=$(retro_journeys "$data" "$root" "$since_iso" "$until_iso") || die "could not read the journeys"
   # The cause label of each failed ticket and the improvement tickets of the causes that repeat (#364).
   data=$(retro_learn "$data" "$history" "$board" "$slug") || exit 1
+  # The routing of the models per role and size, proposed as a pull request that a human merges (#365).
+  data=$(retro_route "$data" "$history" "$board" "$slug" "$root") || exit 1
   # The notes to merge or delete and the agents' drafts (#340): facts for the pull request the skill opens.
   data=$(retro_knowledge "$data") || exit 1
   # The proof of a long run (#423): the merge gate audit, the snapshots and the metrics of the period.
@@ -317,6 +325,7 @@ retro() {
     jq -r "$RETRO_ITERATION_TEXT_JQ" <<<"$data"
     jq -r "$RETRO_JOURNEYS_TEXT_JQ" <<<"$data"
     jq -r "$RETRO_LEARN_TEXT_JQ" <<<"$data"
+    jq -r "$RETRO_ROUTE_TEXT_JQ" <<<"$data"
     jq -r "$RETRO_NOTES_TEXT_JQ" <<<"$data"
     jq -r "$RETRO_PROOF_TEXT_JQ" <<<"$data"
   fi

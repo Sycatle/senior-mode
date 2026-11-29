@@ -211,6 +211,18 @@ State: **Available.**
   routing proposal) and the line `retro-cause: <x> <area>`; it files none while an open issue carries that line
   (`learning` in `--json`). Tickets with no Paths are labelled and never counted. A label or a ticket that
   cannot be written is said on stderr and never stops the retro.
+- **Routing.** From [`retro.routing.minSessions`](configuration.md#keys-the-plugin-reads-today) sessions (10) of a role and a
+  size, `retro` measures each model: the first-pass review rate (the share of its sessions whose pull request was approved
+  with no changes requested; a session that was retried or escalated does not count as first-pass) and the mean cost of a
+  session, from the usage ledger and the merged pull requests of the period (`routing` in `--json`; "Model routing" in the
+  report). Only the implementer is judged by its pull request's review. When another model of the same role and size, with
+  as many sessions, has a first-pass rate higher by `retro.routing.rateMargin` (a stronger model) or a cost lower by
+  `retro.routing.costMargin` with no lower rate (a cheaper one), `retro` opens one pull request `chore(config): route models
+  from the retro figures` on the branch `retro/routing` (updating it while it is open) that edits the `models` of
+  `.claude/senior-mode.json`, the figures in its body. With fewer sessions, no proposal. The daemon never merges it: the
+  branch is not a ticket's, and the pull request carries `needs-human`; a person merges or closes it. A proposal never puts
+  the reviewer on the implementer's model, nor the implementer on the reviewer's or above its tier. A pull request that
+  cannot be written is said on stderr and never stops the retro.
 - **Knowledge.** `retro` lists in `knowledge` (`--json`; "Knowledge" in the report) what to tidy in
   [`docs/knowledge/`](configuration.md#knowledge-notes): notes with the same set of `paths` and the same `kind`
   (a merge: the `origin`s are combined, the `verified` date is the oldest), notes none of whose `paths` matches a

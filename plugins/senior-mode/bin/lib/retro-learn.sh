@@ -146,3 +146,223 @@ RETRO_LEARN_TEXT_JQ='.learning.labelled as $l
       (.failures[] | "  #\(.number)\(if .title == "" then "" else " " + .title end): cause:\(.cause) (\(.signals | join(", ")))\(if .labelled or (.number | IN($l[])) then "" else ", not labelled" end)",
         (.evidence[] | "    " + .)) end),
     (.learning.improvements[] | "  improvement: #\(.issue) \(if .created then "filed" else "already open" end) for cause:\(.cause) on \(.area) (\(.tickets | map("#\(.)") | join(", ")))")'
+
+# --- Adaptive routing (#365, spec 325 section 8.3) ---------------------------------------------------------------
+#
+# From at least `retro.routing.minSessions` sessions of a role and a size, `retro` measures each model: the first-pass
+# review rate (the share of its sessions whose pull request was approved with no changes requested) and the mean cost
+# of a session. When another model of the same role and size, seen at least as often, does better by a margin, it opens
+# or updates one pull request that edits `models` in .claude/senior-mode.json, with the figures in its body. The pull
+# request is never merged by the daemon: its branch is not a ticket's (serve only reads <type>/<ticket>-...), it carries
+# needs-human, and a human merges it. The reviewer never runs on the implementer's model, nor below its tier (#304).
+
+# The branch of the routing pull request: one at a time, updated by the next retro.
+RETRO_ROUTING_BRANCH=retro/routing
+
+# The sessions of the ledger in [$since, $until): one per (ticket, role, time), on the model that wrote most, with its cost in
+# USD (null when a model of the session has no price). Reads the lines of usage.jsonl on stdin.
+# shellcheck disable=SC2016 # a jq program, not shell
+ROUTING_SESSIONS_JQ='$prices[0] as $p
+  | '"$USAGE_TOTAL_JQ"'
+  [.[] | select(.at >= $since and .at < $until and .ticket != null)] | group_by([.ticket, .role, .at])
+  | map(. as $g | total as $t | {ticket: $g[0].ticket, role: $g[0].role, at: $g[0].at, model: ($g | max_by(.output).model),
+      usd: (if ($t.unpriced | length) > 0 then null else $t.usd end)})'
+
+# The models, per role and size, of the sessions that have a merged pull request in [$since, $until). Input: {sessions, prs
+# (the merged pull requests of the history, with their reviews), sizes ({"<ticket>": "M"})}. A session is first-pass when
+# it is the last of its role on the ticket (an earlier one was retried or escalated) and the pull request was approved
+# with no review that asked for changes. The role `ticket` is the implementer. Prints [{role, size, judged, models: [{model
+# (the family: haiku, sonnet, opus, else as written), n, firstPass, cost (mean USD, null with no price)}]}]; only the
+# implementer is judged by the review of its pull request.
+# shellcheck disable=SC2016 # a jq program, not shell
+ROUTING_STATS_JQ='def branch_ticket: [capture($ENV.SENIOR_MODE_BRANCH_RE // "^[a-z]+/(?<n>[0-9]+)(-|$)") | .n | tonumber] | first;
+  def fam: ascii_downcase | if test("haiku") then "haiku" elif test("sonnet") then "sonnet" elif test("opus") then "opus" else . end;
+  . as $d
+  | ([$d.prs[] | select(.mergedAt >= $since and .mergedAt < $until)
+      | {n: (.headRefName | branch_ticket), ok: ([(.reviews.nodes // [])[].state] | (index("APPROVED") != null) and (index("CHANGES_REQUESTED") == null))}
+      | select(.n != null)] | group_by(.n) | map({key: (.[0].n | tostring), value: all(.[]; .ok)}) | from_entries) as $pass
+  | [$d.sessions[] | . + {role: (if .role == "ticket" then "implementer" else .role end), size: $d.sizes[(.ticket | tostring)]}
+      | select(.size != null and $pass[(.ticket | tostring)] != null)]
+  | group_by([.ticket, .role]) | map(sort_by(.at) | . as $g | [range(0; $g | length) as $i
+      | $g[$i] + {passed: ($i == ($g | length) - 1 and $pass[($g[$i].ticket | tostring)])}]) | add // []
+  | group_by([.role, .size])
+  | map({role: .[0].role, size: .[0].size, judged: (.[0].role == "implementer"),
+      models: (group_by(.model | fam) | map({model: (.[0].model | fam), n: length, firstPass: ([.[] | select(.passed)] | length),
+        cost: ([.[].usd | select(. != null)] | if length == 0 then null else add / length end)}))})'
+
+# The model that each role gets at each size today. Input: the rows of `models`. $roles and $sizes are the lists to resolve.
+# A row of a type is left out (a proposal does not know the type). The row with the role and a size beats one with only
+# the role, a role `*` is the least specific, and of two equal rows the last wins; with no row, the plugin's defaults
+# (ADR 0004): sonnet implements, opus reviews. A role with no row and no default is null.
+# shellcheck disable=SC2016 # a jq program, not shell
+ROUTING_CURRENT_JQ='{"implementer": "sonnet", "reviewer": "opus"} as $def
+  | . as $rows
+  | [$roles | unique[] | . as $r | {key: $r, value: ([$sizes | unique[] | . as $s | {key: $s, value: (
+      ([$rows[] | select(type == "object" and (.type // null) == null and (.model | type) == "string"
+          and ((.role // "*") == $r or (.role // "*") == "*")
+          and ((.size // null) == null or .size == $s or ((.size | type) == "array" and (.size | index($s)) != null)))
+        | . + {spec: ((if (.role // "*") == $r then 2 else 0 end) + (if (.size // null) != null then 1 else 0 end))}]
+        | to_entries | sort_by([.value.spec, .key]) | last | .value.model) // $def[$r])}] | from_entries)}] | from_entries'
+
+# The decision. Input: {groups (ROUTING_STATS_JQ), current (ROUTING_CURRENT_JQ), minSessions, rateMargin, costMargin}. A pure
+# function: no GitHub, no clock. Per group it prints {role, size, sessions, models: [{model, n, firstPass, rate, cost}],
+# proposal: null | {from, to, kind}, reason: null | why none}. The configured model needs minSessions sessions of its own,
+# so does the model it is compared with. kind `stronger`: a higher tier whose first-pass rate is at least rateMargin higher
+# (a fraction, 0.1 = ten points); kind `cheaper`: a mean cost at least costMargin lower (a fraction) with a first-pass rate
+# no lower. The strongest gain wins, else the cheapest. The reviewer floor (#304) filters the candidates: an implementer is
+# never moved onto the reviewer's model nor above its tier, a reviewer never onto the implementer's nor below its tier.
+# Prints {groups, proposals} where proposals is the list of the groups that have one.
+# shellcheck disable=SC2016 # a jq program, not shell
+ROUTING_DECIDE_JQ='def fam: ascii_downcase | if test("haiku") then "haiku" elif test("sonnet") then "sonnet" elif test("opus") then "opus" else . end;
+  def tier: fam | {"haiku": 1, "sonnet": 2, "opus": 3}[.];
+  def rate: .firstPass / .n;
+  def r3: if . == null then null else . * 1000 | round / 1000 end;
+  def r4: if . == null then null else . * 10000 | round / 10000 end;
+  def fig: {model, n, firstPass, rate: (rate | r3), cost: (.cost | r4)};
+  . as $in
+  | def cur($role; $size): (($in.current[$role] // {})[$size] // null) | if . == null then null else fam end;
+  def floor_ok($role; $size; $b):
+    cur("implementer"; $size) as $impl | cur("reviewer"; $size) as $rev
+    | if $role == "reviewer" then ($impl == null or ($b != $impl and ($b | tier) >= ($impl | tier)))
+      elif $role == "implementer" then ($rev == null or ($b != $rev and ($b | tier) <= ($rev | tier)))
+      else true end;
+  [$in.groups[] | . as $g | ([.models[].n] | add // 0) as $total | cur($g.role; $g.size) as $cur
+    | (.models | map(select((.model | fam) == $cur)) | first) as $c
+    | (.models | map(select((.model | fam) != $cur and .n >= $in.minSessions and (.model | tier) != null))) as $others
+    | def pick($l): ([$l[] | select(($cur | tier) != null and (.model | tier) > ($cur | tier) and rate - ($c | rate) >= $in.rateMargin - 1e-9)
+          | . + {kind: "stronger", gain: (rate - ($c | rate))}] | sort_by(-.gain, (.cost // 0)) | first) as $up
+        | ([$l[] | select(.cost != null and $c.cost != null and $c.cost > 0 and .cost <= $c.cost * (1 - $in.costMargin) + 1e-9
+            and rate >= ($c | rate) - 1e-9) | . + {kind: "cheaper"}] | sort_by(.cost) | first) as $down
+        | $up // $down;
+    (if $total < $in.minSessions then {reason: "fewer than \($in.minSessions) sessions"}
+     elif ($g.judged | not) then {reason: "the review does not judge this role"}
+     elif $cur == null then {reason: "no model configured for it"}
+     elif $c == null or $c.n < $in.minSessions then {reason: "the configured model \($cur) has fewer than \($in.minSessions) sessions"}
+     else
+       pick($others) as $any | pick($others | map(select(floor_ok($g.role; $g.size; .model)))) as $ok
+       | if $ok != null then {proposal: {from: ($c | fig), to: ($ok | fig), kind: $ok.kind}}
+         elif $any != null then {reason: "\($any.model) would break the reviewer floor (#304): never the implementer'"'"'s model, never below its tier"}
+         else {reason: "no other model does better by the margins"} end
+     end) as $r
+    | {role: $g.role, size: $g.size, sessions: $total, models: ($g.models | map(fig)), proposal: ($r.proposal // null), reason: ($r.reason // null)}]
+  | {groups: ., proposals: [.[] | select(.proposal != null) | {role, size} + .proposal]}'
+
+# The `models` of a config document (stdin) with the proposals $props ([{role, size, to}]) applied: the row with that role
+# and exactly that size and no type changes its model, else a row is appended (the most specific one wins).
+# shellcheck disable=SC2016 # a jq program, not shell
+ROUTING_APPLY_JQ='reduce $props[] as $p (.; .models = (.models // [])
+  | def same: (.role // null) == $p.role and (.size // null) == $p.size and (.type // null) == null;
+    if any(.models[]; same) then .models |= map(if same then .model = $p.to else . end)
+    else .models += [{role: $p.role, size: $p.size, model: $p.to}] end)'
+
+routing_decide() { jq -c "$ROUTING_DECIDE_JQ"; }
+
+# The body of the routing pull request. $1 the proposals ({role, size, from, to, kind}), $2 and $3 the period.
+# shellcheck disable=SC2016 # a jq program, not shell
+retro_route_body() {
+  printf '`retro` proposes this change of `models` (period %s to %s). First-pass is the share of sessions whose pull request was approved with no changes requested; cost is the mean API-equivalent USD of a session (#299). Each side has at least the minimum number of sessions of its role and size (`retro.routing`).\n\n' "$2" "${3:-now}"
+  printf '| Role | Size | Change | Why | First-pass | Cost per session | Sessions |\n| --- | --- | --- | --- | --- | --- | --- |\n'
+  jq -r 'def pct: if . == null then "n/a" else "\(. * 100 | round)%" end; def usd: if . == null then "n/a" else "$\(.)" end;
+    .[] | "| \(.role) | \(.size) | `\(.from.model)` to `\(.to.model)` | \(if .kind == "stronger" then "stronger model: first-pass \(.from.rate | pct) to \(.to.rate | pct)" else "cheaper model: cost \(.from.cost | usd) to \(.to.cost | usd) with no lower first-pass" end) | \(.from.rate | pct) to \(.to.rate | pct) | \(.from.cost | usd) to \(.to.cost | usd) | \(.from.n) and \(.to.n) |"' <<<"$1"
+  printf '\nThe daemon never merges this pull request: its branch is not a ticket'"'"'s and it is labelled `needs-human`. A person reads the figures and merges it, or closes it. The reviewer is never routed onto the implementer'"'"'s model, nor below its tier (#304).\n\nretro-routing: models\n'
+}
+
+# Opens or updates the routing pull request. $1 the repository, $2 the proposals, $3 and $4 the period. Writes the config
+# file of the default branch with the proposals through the contents API (the working tree is never touched), on
+# retro/routing. Prints {number, created}. Fails, saying why on stderr, when GitHub refuses a step.
+retro_route_propose() {
+  local slug=$1 props=$2 base cfg=.claude/senior-mode.json pr="" open old new text base_sha file_sha body_file url number created=true
+  base=$(default_branch) || { echo "retro: no default branch for the routing pull request" >&2; return 1; }
+  base=${base#origin/}
+  old=$(gh_retry api "repos/$slug/contents/$cfg?ref=$base") || return 1
+  jq -e '(.sha | type) == "string" and (.content | type) == "string"' <<<"$old" >/dev/null || { echo "retro: cannot read $cfg on $base" >&2; return 1; }
+  file_sha=$(jq -r .sha <<<"$old")
+  text=$(jq -r '.content' <<<"$old" | base64 -d) && jq -e type <<<"$text" >/dev/null || { echo "retro: $cfg on $base is not JSON" >&2; return 1; }
+  new=$(jq --argjson props "$(jq -c '[.[] | {role, size, to: .to.model}]' <<<"$props")" "$ROUTING_APPLY_JQ" <<<"$text") || return 1
+  open=$(gh_retry pr list --repo "$slug" --state open --head "$RETRO_ROUTING_BRANCH" --json number,url) || return 1
+  pr=$(jq -r '.[0].number // empty' <<<"$open")
+  if [ -n "$pr" ]; then
+    created=false
+    file_sha=$(gh_retry api "repos/$slug/contents/$cfg?ref=$RETRO_ROUTING_BRANCH" --jq .sha) || return 1
+  else
+    base_sha=$(gh_retry api "repos/$slug/git/ref/heads/$base" --jq .object.sha) || return 1
+    gh_retry api -X POST "repos/$slug/git/refs" -f "ref=refs/heads/$RETRO_ROUTING_BRANCH" -f "sha=$base_sha" >/dev/null || return 1
+  fi
+  gh_retry api -X PUT "repos/$slug/contents/$cfg" -f "message=chore(config): route models from the retro figures" \
+    -f "content=$(printf '%s\n' "$new" | base64 -w0)" -f "sha=$file_sha" -f "branch=$RETRO_ROUTING_BRANCH" >/dev/null || return 1
+  body_file=$(mktemp)
+  retro_route_body "$props" "$3" "${4:-}" >"$body_file"
+  if [ "$created" = true ]; then
+    url=$(gh_retry pr create --repo "$slug" --head "$RETRO_ROUTING_BRANCH" --base "$base" --title "chore(config): route models from the retro figures" \
+      --body-file "$body_file") || { rm -f "$body_file"; return 1; }
+    number=$(sed -nE 's|.*/pull/([0-9]+).*|\1|p' <<<"$url" | head -n 1)
+    [ -n "$number" ] || { rm -f "$body_file"; echo "retro: cannot read the number of the routing pull request from: $url" >&2; return 1; }
+  else
+    number=$pr
+    gh_retry pr edit "$number" --repo "$slug" --body-file "$body_file" >/dev/null || { rm -f "$body_file"; return 1; }
+  fi
+  rm -f "$body_file"
+  # needs-human is the mark that keeps every path of serve away from it; a pull request that lacks it is said, not left silent.
+  gh_retry api "repos/$slug/issues/$number/labels" -f 'labels[]=needs-human' >/dev/null ||
+    echo "retro: could not label pull request #$number needs-human; do not let it merge by itself" >&2
+  jq -nc --argjson n "$number" --argjson c "$created" '{number: $n, created: $c}'
+}
+
+# The routing of the period (#365). $1 the facts of `retro`, $2 the history, $3 the board, $4 the repository slug, $5 the git
+# common dir. Prints the facts with `routing` ({minSessions, groups, proposals, pullRequest: {number, created} or null}). A
+# proposal that cannot be written is said on stderr and never stops the retro; with no proposal, GitHub is not called.
+retro_route() {
+  local data=$1 history=$2 board=$3 slug=$4 root=$5 min rate cost start_iso end_iso sessions groups out current rows props pr=null
+  min=$(config_get retro.routing.minSessions)
+  [[ $min =~ ^[1-9][0-9]*$ ]] || die "retro.routing.minSessions must be a positive whole number, not $min"
+  rate=$(config_get retro.routing.rateMargin)
+  cost=$(config_get retro.routing.costMargin)
+  jq -en --argjson r "$rate" --argjson c "$cost" '($r | type) == "number" and $r > 0 and $r <= 1 and ($c | type) == "number" and $c > 0 and $c <= 1' >/dev/null ||
+    die "retro.routing.rateMargin and costMargin must be fractions above 0 and up to 1, not $rate and $cost"
+  start_iso=$(jq -r .since <<<"$data")
+  end_iso=$(jq -r '.until // "9999"' <<<"$data")
+  sessions=$(retro_sessions "$root" "$start_iso" "$end_iso") || sessions='[]'
+  groups=$(jq -nc --slurpfile h <(printf '%s' "$history") --slurpfile b <(printf '%s' "$board") --slurpfile s <(printf '%s' "$sessions") \
+    '{sessions: $s[0], prs: ($h[0].data.repository.pullRequests.nodes // []),
+      sizes: ([$b[0].items[] | select(.size != null) | {key: (.number | tostring), value: .size}] | from_entries)}' |
+    jq -c --arg since "$start_iso" --arg until "$end_iso" "$ROUTING_STATS_JQ") || {
+    echo "retro: could not measure the models" >&2
+    printf '%s\n' "$data"
+    return 0
+  }
+  rows=$(config_get models)
+  current=$(jq -c --argjson roles "$(jq -c '[.[].role] + ["implementer", "reviewer"]' <<<"$groups")" \
+    --argjson sizes "$(jq -c '[.[].size]' <<<"$groups")" "$ROUTING_CURRENT_JQ" <<<"$rows") || current='{}'
+  out=$(jq -nc --argjson g "$groups" --argjson c "$current" --argjson m "$min" --argjson r "$rate" --argjson k "$cost" \
+    '{groups: $g, current: $c, minSessions: $m, rateMargin: $r, costMargin: $k}' | routing_decide) || {
+    echo "retro: could not decide the routing" >&2
+    printf '%s\n' "$data"
+    return 0
+  }
+  props=$(jq -c .proposals <<<"$out")
+  if [ "$props" != '[]' ]; then
+    pr=$(retro_route_propose "$slug" "$props" "$start_iso" "$(jq -r '.until // empty' <<<"$data")") || {
+      echo "retro: could not open the routing pull request" >&2
+      pr=null
+    }
+  fi
+  jq -c --argjson o "$out" --argjson pr "$pr" --argjson m "$min" '. + {routing: ($o + {minSessions: $m, pullRequest: $pr})}' <<<"$data"
+}
+
+# The sessions of the period from the ledger: one JSON array (see ROUTING_SESSIONS_JQ).
+retro_sessions() {
+  local f=$1/senior-mode/usage.jsonl
+  { [ ! -f "$f" ] || jq -cR 'fromjson? | select(type == "object" and (.at | type) == "string")' "$f" 2>/dev/null || true; } |
+    jq -sc --slurpfile prices "$LIB/prices.json" --arg since "$2" --arg until "${3:-9999}" "$ROUTING_SESSIONS_JQ"
+}
+
+# The routing in plain words, a jq program for the text report.
+# shellcheck disable=SC2016 # a jq program, not shell
+RETRO_ROUTE_TEXT_JQ='def pct: if . == null then "n/a" else "\(. * 100 | round)%" end; def usd: if . == null then "no price" else "$\(.)" end;
+  .routing as $r
+  | "", "Model routing (from \($r.minSessions) sessions of a role and size)",
+    (if ($r.groups | length) == 0 then "  no session with a merged pull request in the period" else
+      ($r.groups[] | "  \(.role) \(.size): \(.sessions) session\(if .sessions == 1 then "" else "s" end): "
+        + ([.models[] | "\(.model) \(.n) (first-pass \(.rate | pct), \(.cost | usd))"] | join(", "))
+        + (if .proposal then "; proposal: \(.proposal.from.model) to \(.proposal.to.model) (\(.proposal.kind))" else "; no change: \(.reason)" end)) end),
+    (if $r.pullRequest then "  pull request #\($r.pullRequest.number) \(if $r.pullRequest.created then "opened" else "updated" end), for a human to merge" else empty end)'

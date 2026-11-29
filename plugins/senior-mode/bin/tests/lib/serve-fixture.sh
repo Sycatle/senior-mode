@@ -208,7 +208,7 @@ case $1 in
   has-session) [ -f "$FIX/tmux-session" ] ;;
   new-session | new-window)
     touch "$FIX/tmux-session"
-    setsid bash -c "${*: -1}" >/dev/null 2>&1 &
+    [[ $* == *" -n keeper "* ]] || setsid bash -c "${*: -1}" >/dev/null 2>&1 &
     ;;
 esac
 STUB

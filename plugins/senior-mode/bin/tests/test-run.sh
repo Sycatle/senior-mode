@@ -192,6 +192,8 @@ echo "$usage"
 STUB
 cat >"$work/tmux/tmux" <<'STUB'
 #!/usr/bin/env bash
+# The keeper window of the server (#682) is not a session's window: it starts nothing and is not counted.
+if [[ $* == *" -n keeper "* ]]; then touch "$FIX/tmux-session"; exit 0; fi
 echo "$*" >>"$TMUX_LOG"
 case $1 in
   has-session) [ -f "$FIX/tmux-session" ] ;;

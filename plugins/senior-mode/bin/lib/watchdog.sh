@@ -104,7 +104,7 @@ wd_react() {
 
 # The processes that a session left behind (its group, after its exit file): killed when every one of them runs inside
 # the session's worktree, so that a reused group number is never signalled. Run at every poll, for the sessions serve
-# does not track any more.
+# does not track any more. A process named tmux is never one of them: the server serves every other session's window.
 wd_orphans() {
   local f n pgid wt p live others
   for f in "$SERVE_DIR"/*.exit; do
@@ -119,7 +119,7 @@ wd_orphans() {
       wt=""
     [ -n "$wt" ] || wt=$(jq -r '.worktree // ""' "$SERVE_DIR/$n.meta" 2>/dev/null) || continue
     [ -n "$wt" ] || continue
-    live=$(ps -A -o pid=,pgid=,stat= 2>/dev/null | awk -v g="$pgid" '$2 == g && $3 !~ /^Z/ {print $1}')
+    live=$(ps -A -o pid=,pgid=,stat=,comm= 2>/dev/null | awk -v g="$pgid" '$2 == g && $3 !~ /^Z/ && $4 !~ /^tmux/ {print $1}')
     [ -n "$live" ] || continue
     others=false
     for p in $live; do

@@ -110,6 +110,26 @@ run_usage_line() {
     "$USAGE_JQ" "$3" "$RUN_USAGE"
 }
 
+# Starts the tmux session senior-mode-run, and with it the tmux server, outside the process group of the caller and of
+# any session (#682): a server that a session's window started would be among the processes that session leaves behind.
+# The session holds one window, `keeper`, that does nothing, so that the server outlives the windows of the tickets.
+# $1 the file of tmux's error output.
+run_tmux_start() {
+  local i
+  if command -v setsid >/dev/null; then
+    setsid tmux new-session -d -s senior-mode-run -n keeper 'exec tail -f /dev/null' 2>"$1" || return
+  else
+    perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' tmux new-session -d -s senior-mode-run -n keeper 'exec tail -f /dev/null' 2>"$1" || return
+  fi
+  # setsid forks when the caller leads its group: the server may not be there yet.
+  for i in $(seq 50); do
+    ! tmux has-session -t senior-mode-run 2>/dev/null || return 0
+    sleep 0.1
+  done
+  echo "tmux: the server did not start" >>"$1"
+  return 1
+}
+
 # Writes the script of a ticket session on a model and starts it in a window of the tmux session
 # senior-mode-run, else in the background. serve gives a session a role (RUN_ROLE[<n>], the SENIOR_MODE_ROLE the
 # guards read) and may give it a directory of its own (RUN_CWD[<n>]); run gives none. The script leaves <n>.exit when the session ends. A window
@@ -145,10 +165,10 @@ run_launch() {
   fault_point after-meta
   cmd="bash $(printf '%q' "$script")"
   if command -v tmux >/dev/null; then
-    if tmux has-session -t senior-mode-run 2>/dev/null; then
+    if tmux has-session -t senior-mode-run 2>/dev/null || run_tmux_start "$RUN_DIR/$n.tmux"; then
       tmux new-window -d -t senior-mode-run -n "#$n" "$cmd" 2>"$RUN_DIR/$n.tmux" || rc=$?
     else
-      tmux new-session -d -s senior-mode-run -n "#$n" "$cmd" 2>"$RUN_DIR/$n.tmux" || rc=$?
+      rc=1
     fi
     if [ "$rc" -ne 0 ]; then
       run_halt "$n" "the session window did not start: $(head -n 1 "$RUN_DIR/$n.tmux" 2>/dev/null || true)" "$RUN_DIR/$n.tmux" \

@@ -5,7 +5,7 @@
 # polls twice more and asserts nothing changed, and that the invariants hold: no pull request merged twice or sharing a head
 # (I2), no worktree left for a ticket that is Done (I3), every state file parses (I4), no session left alive. The cases run
 # side by side, each in a directory of its own. $FIX/gh-mode (down, 5xx:<n>, 401, hang) and $FIX/claude-<n> (a mode: ok,
-# startup-settings:<k>, api-529:<k>, limit, enospc, silent-hang, busy-child, orphan) are the faults; SENIOR_MODE_FAULT=<name>
+# startup-settings:<k>, api-529:<k>, limit, enospc, silent-hang, busy-child, orphan, failed) are the faults; SENIOR_MODE_FAULT=<name>
 # kills serve with `kill -9` the first time it passes the fault_point <name> of the code. Every fault_point of the code is
 # in $sweep: the suite fails on one that is not.
 # shellcheck disable=SC2016 # jq programs and stub bodies, not expanded here
@@ -16,7 +16,9 @@ cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
 libs=$(cd "$(dirname "$0")/.." && pwd)/lib
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/stub" "$work/res"
+mkdir -p "$work/stub" "$work/res" "$work/srv"
+ln -s "$(command -v sleep)" "$work/srv/tmux"
+export SRV=$work/srv
 
 cat >"$work/stub/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -140,6 +142,9 @@ case $spec in
       sleep 300 &
       wait
     fi ;;
+  failed)
+    echo "failed: tests do not pass" >"$SENIOR_MODE_RUN_OUTCOME"
+    exit 0 ;;
   busy-child)
     # Longer than the stall delay, with a child that comes and goes all along and output as it works (#829: a process
     # that only runs is stalled).
@@ -158,11 +163,37 @@ echo '{"result": "ok"}'
 STUB
 cat >"$work/stub/tmux" <<'STUB'
 #!/usr/bin/env bash
+# The server is a process named tmux ($FIX/tmux-server holds its pid). It starts in the process group of the window that
+# asks for the session, in that window's directory, and the windows die with it, as with the real one. $FIX/tmux.log
+# keeps the order of the commands and the group of the server.
+echo "$*" >>"$FIX/tmux.log"
+alive() { [ -s "$FIX/tmux-server" ] && kill -0 "$(cat "$FIX/tmux-server")" 2>/dev/null; }
 case $1 in
-  has-session) [ -f "$FIX/tmux-session" ] ;;
+  has-session) alive ;;
   new-session | new-window)
-    touch "$FIX/tmux-session"
-    setsid bash -c "${*: -1}" >/dev/null 2>&1 &
+    if [ "$1" = new-window ] && ! alive; then
+      echo "no server running on /tmp/tmux-1000/default" >&2
+      exit 1
+    fi
+    setsid bash -c '
+      if [ "$1" = new-session ]; then
+        if [[ $2 == "bash "* ]]; then
+          eval "s=${2#bash }"
+          eval "cd $(sed -n "s/^cd //p" "$s" | head -n 1)" 2>/dev/null
+        fi
+        "$SRV/tmux" 600 &
+        echo $! >"$FIX/tmux-server"
+        echo "server group $(ps -o pgid= -p $! | tr -d " ")" >>"$FIX/tmux.log"
+      fi
+      srv=$(cat "$FIX/tmux-server")
+      (while [ -d "$FIX" ] && kill -0 "$srv" 2>/dev/null; do sleep 0.2; done; kill -9 -- -$$) &
+      watcher=$!
+      bash -c "$2"
+      kill "$watcher" 2>/dev/null
+    ' _ "$1" "${*: -1}" >/dev/null 2>&1 &
+    if [ "$1" = new-session ]; then
+      for _ in $(seq 50); do alive && break; sleep 0.1; done
+    fi
     ;;
 esac
 STUB
@@ -470,6 +501,65 @@ case_daemon() {
   done_ok 105
 }
 
+# F16: the tmux server is serve's own (#682): it starts before the first window, in a process group that is no session's, and
+# no session's leftovers include it: the next ticket still launches. #105 fails and keeps its worktree, where the server
+# would have started.
+case_tmux() {
+  local n g first
+  setup tmux
+  echo failed >"$FIX/claude-105"
+  ticket 106 Ready
+  ticket 107 Ready
+  settle
+  needs_human 105 || fail "#105 is not waiting for a human"
+  for n in 106 107; do
+    done_ok "$n"
+    no_human "$n"
+  done
+  ! grep -q 'no server running\|without leaving its exit code' "$c/serve.out" || fail "a launch lost the tmux server: $(grep 'no server running\|without leaving' "$c/serve.out" | head -n 2)"
+  first=$(grep -m1 '^new-' "$FIX/tmux.log")
+  [[ $first == new-session*" -n keeper "* ]] || fail "the first tmux window is not the server's keeper: $first"
+  g=$(sed -n 's/^server group //p' "$FIX/tmux.log" | head -n 1)
+  [ -n "$g" ] || fail "the tmux server never started"
+  for n in "$state"/*.pgid; do
+    [ "$(cat "$n")" != "$g" ] || fail "the tmux server runs in the process group of a session ($n)"
+  done
+}
+# F17: wd_orphans never signals tmux (#682): the server in a finished session's group, in its worktree, and the seven
+# windows of the other sessions live on; a stray sleep of the same group in the worktree is killed.
+case_tmux_leftovers() {
+  CASE=tmux-leftovers
+  c=$work/$CASE
+  local wt=$c/wt srvdir=$c/serve i srv stray
+  mkdir -p "$wt" "$srvdir"
+  # shellcheck source=/dev/null
+  . "$libs/watchdog.sh"
+  # shellcheck disable=SC2034 # read by wd_orphans
+  SERVE_DIR=$srvdir
+  running=()
+  setsid bash -c 'cd "$1"; "$2" 300 & echo $! >"$3"; sleep 300 & echo $! >"$4"; echo $$ >"$5"; wait' _ "$wt" "$work/srv/tmux" "$c/srv.pid" "$c/stray.pid" "$srvdir/9.pgid" &
+  for _ in $(seq 50); do [ -s "$srvdir/9.pgid" ] && break; sleep 0.1; done
+  srv=$(cat "$c/srv.pid")
+  stray=$(cat "$c/stray.pid")
+  jq -nc --arg wt "$wt" '{worktree: $wt, cwd: ""}' >"$srvdir/9.meta"
+  echo 0 >"$srvdir/9.exit"
+  for i in 10 11 12 13 14 15 16; do
+    setsid bash -c 'while kill -0 "$1" 2>/dev/null; do sleep 0.1; done' _ "$srv" &
+    echo $! >"$c/win-$i.pid"
+    running+=("$i")
+  done
+  sleep 0.5
+  wd_orphans >"$c/orphans.out"
+  sleep 0.5
+  kill -0 "$srv" 2>/dev/null || fail "wd_orphans killed the tmux server"
+  ! kill -0 "$stray" 2>/dev/null || fail "wd_orphans left the stray sleep of the session"
+  for i in 10 11 12 13 14 15 16; do
+    kill -0 "$(cat "$c/win-$i.pid")" 2>/dev/null || fail "the window of #$i died with the end of #9"
+  done
+  grep -q 'killing' "$c/orphans.out" || fail "the leftovers of #9 were not killed: $(cat "$c/orphans.out")"
+  kill "$srv" 2>/dev/null || true
+}
+
 # --- the runner ---
 
 # demo.sh is not on the serve path: test-demo.sh covers its fault point.
@@ -478,7 +568,7 @@ for p in $fault_names; do
   [[ " $sweep " == *" $p "* ]] || echo "FAIL: the fault point $p of the code is not in the sweep"
 done >"$work/res/names"
 
-cases=(merge network 5xx auth startup limit disk red truncated hang busy orphan lost daemon)
+cases=(merge network 5xx auth startup limit disk red truncated hang busy orphan lost daemon tmux tmux_leftovers)
 for p in $sweep; do cases+=("sweep:$p"); done
 max=$(($(nproc 2>/dev/null || echo 2) / 2))
 [ "$max" -ge 2 ] || max=2

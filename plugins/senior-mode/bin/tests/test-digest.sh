@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Tests for `senior-mode rules --paths <globs>` (#483, spec 474 §10): the digest of the bar before the first line.
 # Offline: a git fixture repository with a configuration and a CLAUDE.md.
+# shellcheck disable=SC2016 # backquotes in patterns are Markdown, not shell
 set -u
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
 work=$(mktemp -d)

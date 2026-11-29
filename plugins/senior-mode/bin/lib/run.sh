@@ -811,6 +811,13 @@ pr_external() {
 # The paths that govern the agents themselves: autonomy.mergeProtected never lifts them (#642).
 RUN_HUMAN_ONLY='[".claude/**", ".github/workflows/**", ".githooks/**"]'
 
+# The statuses of the commit $1 that are not success, among the contexts of $2 (a JSON list) and senior-mode/heavy when the
+# commit has one (#718): the tier 3 run is required only where it was started, so a head with no heavy status needs none.
+run_statuses_missing() {
+  gh_retry api "repos/$RUN_SLUG/commits/$1/status" | jq -r --argjson need "$2" '$need + [.statuses[] | select(.context == "senior-mode/heavy") | .context]
+      - [.statuses[] | select(.state == "success") | .context] | unique | join(" and ")'
+}
+
 # Why a pull request ($1, head $2) that touches the protected zones $3 (the files, one per line) may not merge, or nothing
 # when it may (#642): it is a person's unless autonomy.mergeProtected is on, none of those files governs the agents
 # (RUN_HUMAN_ONLY) and the statuses of $4 (a JSON list) are success, read here whatever github.requiredChecks says. A pull
@@ -826,8 +833,7 @@ run_protected_blocker() {
     echo "it touches a human-only file ($human)"
     return 0
   fi
-  if ! missing=$(gh_retry api "repos/$RUN_SLUG/commits/$sha/status" | jq -r --argjson need "$need" '$need
-      - [.statuses[] | select(.state == "success") | .context] | join(" and ")'); then
+  if ! missing=$(run_statuses_missing "$sha" "$need"); then
     echo "its statuses could not be read"
   elif [ -n "$missing" ]; then
     echo "$missing not green"
@@ -870,8 +876,7 @@ run_blocker() {
     echo "it does not follow the project's workflow: $gaps"
   # github.requiredChecks false (ADR 0016): the ruleset requires no status, so none is waited for.
   # github.protection local (ADR 0032): the ruleset is not there to require them, so senior-mode does, whatever requiredChecks says.
-  elif { [ "$RUN_REQUIRED" = true ] || [ "$RUN_PROTECTION" = local ]; } && ! missing=$(gh_retry api "repos/$RUN_SLUG/commits/$sha/status" | jq -r --argjson need "$need" '$need
-      - [.statuses[] | select(.state == "success") | .context] | join(" and ")'); then
+  elif { [ "$RUN_REQUIRED" = true ] || [ "$RUN_PROTECTION" = local ]; } && ! missing=$(run_statuses_missing "$sha" "$need"); then
     echo "its statuses could not be read"
   elif { [ "$RUN_REQUIRED" = true ] || [ "$RUN_PROTECTION" = local ]; } && [ -n "$missing" ]; then
     echo "$missing not green"

@@ -177,6 +177,12 @@ Under `serve`, the `needs-human` alerts are batched: the label and the comment a
 all the questions raised, once the oldest has waited `notify.batchMinutes` (default 60; `0` sends at each poll), so at most one per
 window. `reason` is plain text, control characters stripped and 300 characters at most. The queue is `.git/senior-mode/serve/questions`.
 `failed`, `breaker` and `environment` are never batched, nor is `run`. `status` lists the same questions under "Decisions".
+A question with options is raised with `notify needs-human <n> "<question>" --option <key>=<label> ... [--recommended <key>]` (5 options at most,
+one recommended; refused with a message, and nothing posted, otherwise). Its comment lists the options and ends with
+`<!-- senior-mode:decision {"id":"d12-1","options":[{"key":"a","label":"Keep SQLite","recommended":true},...]} -->`: the id is
+`d<ticket>-<sequence>`, and `status --json` gives each decision its `id`, `options`, `recommended` key and `expired`. Without a marker the question is the
+first line of the reason, with no options. After `decision.ttl` (default `168h`) with no answer, `serve` comments `decision expired` once; the ticket
+stays `needs-human`. Webhook text is plain: tags and control characters stripped, 300 characters at most.
 The circuit breaker's pause has no ticket: it is only sent to the webhook (`number` and `url` are
 `null`) and written on stderr. Ten transient ends in a row of one ticket send one `environment` alert as well. A webhook that does not answer is reported on stderr and never stops
 `serve`.

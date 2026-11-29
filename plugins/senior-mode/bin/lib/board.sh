@@ -1177,7 +1177,7 @@ BOARD_QUERY='query($project: ID!, $owner: String!, $name: String!, $after: Strin
       content { ... on Issue { number repository { nameWithOwner } title url state body closedAt updatedAt authorAssociation labels(first: 20) { nodes { name } }
         milestone { title dueOn number } blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
         parent { number labels(first: 20) { nodes { name } } milestone { title description } }
-        comments(last: 10) { nodes { body authorAssociation } } } } } } } }
+        comments(last: 10) { nodes { body authorAssociation createdAt } } } } } } } }
   repository(owner: $owner, name: $name) @include(if: $repo) {
     latestRelease { tagName publishedAt }
     defaultBranchRef { name }
@@ -1295,7 +1295,7 @@ board_data() {
     def failing: [.commits.nodes[0].commit.statusCheckRollup.contexts.nodes[]?
       | select((.state // "") | IN("FAILURE", "ERROR")) // select((.conclusion // "") | IN("FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE"))
       | .context // .name];
-    def lastc($n): ($n.comments.nodes[-1] // null) | if . then {body, assoc: .authorAssociation} else null end;
+    '"$DECIDE_DEF"'def lastc($n): ($n.comments.nodes[-1] // null) | if . then {body, assoc: .authorAssociation} else null end;
     def decisionc($n): ([($n.comments.nodes // [])[] | select((.body | contains("<!-- senior-mode:decision -->")) and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")))][-1] // null)
       | if . then {body} else null end;
     (.[0].data.repository // {}) as $r
@@ -1304,7 +1304,7 @@ board_data() {
            status: status, priority: single("Priority"), size: single("Size"), severity: single("Severity"), paths: (text("Paths") // ""),
            labels: [$c.labels.nodes[].name], assoc: $c.authorAssociation, milestone: $c.milestone.title, due: $c.milestone.dueOn, mnum: $c.milestone.number,
            updated: ([$c.updatedAt, $moved] | map(select(. != null)) | max), moved: $moved,
-           blockers: [$c.blockedBy.nodes[] | select(.state == "OPEN") | blocker], last: lastc($c), decision: decisionc($c), parent: ($c.parent | epic_of),
+           blockers: [$c.blockedBy.nodes[] | select(.state == "OPEN") | blocker], last: lastc($c), decision: decisionc($c), marked: ($c.comments.nodes // [] | decide_marked), parent: ($c.parent | epic_of),
            spec: ([($c.body // "") | scan("docs/specs/[A-Za-z0-9._-]+\\.md")][0])}
         | . + {orphan: orphan($hier; $c.body | part_of)}],
        hierarchy: {enforce: ($hier.enforce == true)},

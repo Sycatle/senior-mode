@@ -638,6 +638,13 @@
         "batchMinutes": { "type": "integer", "minimum": 0 }
       }
     },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ttl": { "type": "string", "pattern": "^[0-9]+[mhdw]$", "description": "How long a decision with options (a question raised with `--option`) waits before the daemon comments \"decision expired\" (a duration such as 168h or 7d; default 168h). The ticket stays needs-human." }
+      }
+    },
     "agent": {
       "type": "object",
       "additionalProperties": false,

@@ -217,7 +217,7 @@ serve_questions() {
   [ $((now - first)) -ge $((minutes * 60)) ] || return 0
   items=$(state_update serve_questions_take "$file") || return 0
   count=$(jq 'length' <<<"$items")
-  text=$(jq -r 'map("#\(.number) \(.reason)") | join("; ") | gsub("[[:cntrl:]]"; " ")' <<<"$items")
-  text="$count decision$([ "$count" = 1 ] || echo s) wait for you: $text"
-  notify_post decisions "" "" "${text:0:300}" "$(jq -nc --argjson i "$items" '{count: ($i | length), items: $i}')"
+  text=$(jq -r 'map("#\(.number) \(.reason)") | join("; ")' <<<"$items")
+  text=$(notify_plain "$count decision$([ "$count" = 1 ] || echo s) wait for you: $text")
+  notify_post decisions "" "" "$text" "$(jq -nc --argjson i "$items" '{count: ($i | length), items: $i}')"
 }

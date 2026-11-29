@@ -31,11 +31,13 @@ DRIFT_DEF="$BRANCH_DEF"'def drift($d; $locals): $d.items as $items
 # Each has its age (seconds since its last activity, GitHub's updatedAt; null when unknown) and the question to answer: the
 # first line of the last comment when a collaborator wrote it (the reason of the alert, without its mention), else a
 # default that does not repeat the title. Plain text, control characters stripped, 300 characters at most (a title can be an
-# outsider's). `options` and `id` are there for the answers of #466 and empty until then; `recommended` is the recommended option of a needs-decision ticket. Sorted by Priority
-# (a pull request has none), then the oldest first.
+# outsider's). A question with options (#799, `senior-mode:decision {json}`, see decide.sh) has its `id`, its `options`
+# ({key, label, recommended}), its `recommended` key and `expired` (the daemon said so after decision.ttl); without a marker
+# they are [], null and false. `recommended` of a needs-decision ticket is the text of its recommended option. Sorted by
+# Priority (a pull request has none), then the oldest first.
 # shellcheck disable=SC2016 # a jq program, not shell
 DECISIONS_DEF='def plain: gsub("[[:cntrl:]]"; " ") | gsub("^ +| +$"; "") | .[:300];
-  def asked($default): (.last // null) as $c
+  def asked($default): (.marked // .last // null) as $c
     | (if $c != null and ((["OWNER", "MEMBER", "COLLABORATOR"] | index($c.assoc // "")) != null)
         then ([$c.body | gsub("<!--.*?-->"; ""; "s") | split("\n")[] | select(test("\\S"))][0] // "")
           | sub("^\\s*@[^ ]+ this needs a human \\([^)]*\\): "; "") | plain
@@ -43,8 +45,8 @@ DECISIONS_DEF='def plain: gsub("[[:cntrl:]]"; " ") | gsub("^ +| +$"; "") | .[:30
     | if $q != "" then $q else $default end;
   def decision($kind; $default): . as $i | {number, kind: $kind, title: (.title | plain),
     age: (if .updated then (($now | fromdateiso8601) - (.updated | fromdateiso8601) | if . < 0 then 0 else . end) else null end),
-    question: asked($default), options: [], recommended: null, id: null,
-    priority: ($i.priority // null)};
+    question: asked($default), options: (.marked.options // []), id: (.marked.id // null), expired: (.marked.expired // false),
+    recommended: ([(.marked.options // [])[] | select(.recommended) | .key][0]), priority: ($i.priority // null)};
   def marked($k): [(.decision.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("**\($k):** ")) | ltrimstr("**\($k):** ") | plain][0] // "";
   def waits_decision: marked("Question") as $q | marked("Recommended option") as $r
     | decision("needs-decision"; "Needs your decision")
@@ -169,7 +171,7 @@ STATUS_TEXT_CORE=(
     [.inProgress[] | ticket + (if .worktree then " (worktree \(.worktree))" else "" end)])'
   '400 sec("In review (\(.inReview | length))"; [.inReview[] | ticket + (if .pr then " (pull request #\(.pr))" else "" end)])'
   '500 sec("Blocked or missing information (\(.blocked | length))"; [.blocked[] | ticket + ": " + (.reasons | join(", "))])'
-  '600 sec("Decisions (\(.decisions | length))"; [.decisions[] | "#\(.number) \(.title) · \(.kind) · \(.age | age_text): \(.question)\(if .recommended then " (recommended: \(.recommended))" else "" end)"])'
+  '600 sec("Decisions (\(.decisions | length))"; [.decisions[] | "#\(.number) \(.title) · \(.kind)\(if .expired then " · expired" else "" end) · \(.age | age_text): \(.question)\(if .recommended then " (recommended: \(.recommended as $r | [.options[]? | select(.key == $r) | .label][0] // $r))" else "" end)"])'
   '700 if ([.waiting[] | select(.why | test("failing: "))] | length) > 0 then sec("Failing checks (\([.waiting[] | select(.why | test("failing: "))] | length))";
     [.waiting[] | select(.why | test("failing: ")) | "\(.kind) #\(.number) \(.title): \(.why | sub("^needs a human decision; "; ""))"]) else empty end'
   '800 if (.drift | length) > 0 then sec("Board drift (\(.drift | length))"; [.drift[] | ticket + ": " + .why]) else empty end'

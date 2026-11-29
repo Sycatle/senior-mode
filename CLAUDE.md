@@ -56,7 +56,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `retro-proof.sh`: the run proof of `retro` (merge gate audit, metrics of the period) and `serve`'s hourly snapshot (`snapshots.jsonl`).
 - `skeleton.sh`: red test skeletons of `start` and their `ready` check.
 - `clean.sh`: `clean` (branches, worktrees).
-- `run.sh`: `run` (ticket sessions, review, merge, report) and its helpers.
+- `run.sh`: `run` (ticket sessions, review, merge, report) and its helpers, `notify`. `decide.sh`: the decision marker of `notify --option`, `notify_plain`, `DECIDE_DEF` (jq), the expiry step.
 - `prompts.sh`: prompts of the run and serve sessions.
 - `schedule.sh`: `schedule install` (cron, systemd).
 - `egress.sh`: the egress allowlist of sandboxed sessions (`egress_decide`, `egress_start`/`egress_stop`); the proxy itself is `plugins/senior-mode/sandbox/egress-proxy.sh` (socat, one handler per connection).

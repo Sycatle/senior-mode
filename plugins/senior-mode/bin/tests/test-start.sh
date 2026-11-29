@@ -525,5 +525,27 @@ issue "feat: touch nothing known" '{"name": "type:feature"}'
 start 441 || fail "start without Paths failed: $(cat "$work/err")"
 grep -q 'untested' "$work/out" && fail "an untested file is said with no Paths: $(cat "$work/out")"
 
+# #483: a ticket opened by a person gets the digest of the bar for its Paths (the checks that read them, the shared code map);
+# a session of `run` does not (its prompt carries it, and `run` reads this output).
+jq '.checks = [{name: "lint", run: "true", fix: "npm run lint -- --fix", inputs: ["src-legacy.sh"]},
+  {name: "migrations", run: "true", inputs: ["db/**"]}]' "$legacy/.claude/senior-mode.json" >"$work/cfg" && cp "$work/cfg" "$legacy/.claude/senior-mode.json"
+printf '# app\n\n## Shared code\n\n- src-legacy.sh: the legacy helpers\n' >"$legacy/CLAUDE.md"
+git -C "$legacy" add -A
+git -C "$legacy" commit -q -m "chore: checks and shared code"
+git -C "$legacy" push -q origin HEAD:main
+export GH_ITEM="$work/item.json"
+issue "feat: digest for a person" '{"name": "type:feature"}'
+start 450 || fail "start with a digest failed: $(cat "$work/err")"
+grep -q '^bar for src-legacy.sh, types.ts:' "$work/out" || fail "start does not print the digest: $(cat "$work/out")"
+grep -qF 'lint (tier 2) fix: npm run lint -- --fix' "$work/out" || fail "the digest lacks the lint check: $(cat "$work/out")"
+grep -qF 'migrations' "$work/out" && fail "the digest lists a check on other inputs: $(cat "$work/out")"
+grep -qF 'src-legacy.sh: the legacy helpers' "$work/out" || fail "the digest lacks the shared code map: $(cat "$work/out")"
+issue "feat: digest for a run" '{"name": "type:feature"}'
+: >"$GH_LOG"
+(cd "$repo" && SENIOR_MODE_RUN=1 "$cli" start 451) >"$work/out" 2>"$work/err" || fail "start under run failed: $(cat "$work/err")"
+grep -q '^bar for' "$work/out" && fail "start prints the digest in a run session: $(cat "$work/out")"
+grep -q '^branch ' "$work/out" || fail "start under run lost its branch line: $(cat "$work/out")"
+unset GH_ITEM
+
 [ "$failures" -eq 0 ] && echo "start: all cases pass"
 exit "$failures"

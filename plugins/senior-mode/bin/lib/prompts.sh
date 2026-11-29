@@ -181,9 +181,17 @@ prompt_characterize() {
 TEXT
 }
 
+# The bar the tickets $@ are held to (#483, spec 474 §10): the digest of `senior-mode rules` for their Paths, nothing when it cannot be built.
+prompt_bar() {
+  local d
+  d=$(digest_tickets "$@")
+  [ -z "$d" ] || printf '%s\n%s\n' "The bar your change is held to, before your first line (what \`senior-mode check\` and the reviewer enforce; search the shared code before you create a helper, a type or a component):" "$d"
+}
+
 # The task of the headless session of one ticket (spec 0001 §10, ADR 0007): number, title, branch.
 run_prompt() {
-  local nl=$'\n' wf dec plan pout ck pr tests review jb jr
+  local nl=$'\n' wf dec plan pout ck pr tests review jb jr bar
+  bar=$(prompt_bar "$1")
   jb=$(skeleton_journeys_prompt "$1" brief) jr=$(skeleton_journeys_prompt "$1" readonly)
   # shellcheck disable=SC2086 # $1 is a ticket number
   ! run_light $1 || jr=
@@ -216,7 +224,7 @@ $ck
 4. $review
 5. Never merge, never touch another ticket: \`senior-mode run\` decides what happens next. A risk
    you meet outside this ticket is filed, never fixed here: \`senior-mode issue create --severity ...
-   --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}
+   --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}${bar:+$nl$nl$bar}
 
 ${dec}
 
@@ -233,7 +241,9 @@ EOF
 # The task of the headless session of a batch: lead $1, branch $2 and the tickets $3 on, one commit and one `Closes`
 # each, one pull request, an outcome line per ticket.
 run_prompt_batch() {
-  local branch=$2 m list="" closes="" nl=$'\n' wf dec ck pr tests review
+  local branch=$2 m list="" closes="" nl=$'\n' wf dec ck pr tests review bar
+  # shellcheck disable=SC2086 # $3 is a list of ticket numbers
+  bar=$(prompt_bar $3)
   wf=$(workflow_prompt_block "$1")
   ck=$(prompt_checkpoint) pr=$(prompt_pr_open)
   tests=$(prompt_tests "$3" batch) review=$(prompt_review "$3" batch)
@@ -266,7 +276,7 @@ $ck
    you meet outside these tickets is filed, never fixed here: \`senior-mode issue create --severity ...
    --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}
 6. A ticket you cannot deliver does not stop the others: remove its commits from the branch (rebase them
-   out) and leave its \`Closes\` out of the pull request. It goes back alone.
+   out) and leave its \`Closes\` out of the pull request. It goes back alone.${bar:+$nl$nl$bar}
 
 ${dec}
 
@@ -284,7 +294,8 @@ EOF
 # The prompt of a ticket session under serve (role ticket, ADR 0017): it delivers up to a pull request with
 # senior-mode/ci and senior-mode/security published; the reviewer and the integrator are other sessions.
 serve_prompt() {
-  local tests prove nl=$'\n' wf wrong="" dec plan pout ck pr jb jr
+  local tests prove nl=$'\n' wf wrong="" dec plan pout ck pr jb jr bar
+  bar=$(prompt_bar "$1")
   jb=$(skeleton_journeys_prompt "$1" brief) jr=$(skeleton_journeys_prompt "$1" readonly)
   # shellcheck disable=SC2086 # $1 is a ticket number
   ! run_light $1 || jr=
@@ -329,7 +340,7 @@ ${prove}\`senior-mode check\` passes on a clean tree; push the branch; $pr
 4. Stop there. A reviewer session reviews the pull request from a fresh context and sets
    senior-mode/review: you never set it, never merge, never touch another ticket. You may be resumed on this
    branch with the reviewer's findings. A risk you meet outside this ticket is filed, never fixed here:
-   \`senior-mode issue create --severity ... --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}
+   \`senior-mode issue create --severity ... --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}${bar:+$nl$nl$bar}
 
 ${dec}
 
@@ -350,7 +361,9 @@ PROMPT
 # run_prompt. The session has the role ticket and cannot set senior-mode/review (ADR 0017): a reviewer session does.
 # Lead $1, branch $2 and the tickets $3 on.
 serve_prompt_batch() {
-  local branch=$2 m list="" closes="" nl=$'\n' wf dec ck pr tests
+  local branch=$2 m list="" closes="" nl=$'\n' wf dec ck pr tests bar
+  # shellcheck disable=SC2086 # $3 is a list of ticket numbers
+  bar=$(prompt_bar $3)
   wf=$(workflow_prompt_block "$1")
   ck=$(prompt_checkpoint) pr=$(prompt_pr_open)
   tests=$(prompt_tests "$3" batch)
@@ -383,7 +396,7 @@ $ck
    branch with the reviewer's findings. A risk you meet outside these tickets is filed, never fixed here:
    \`senior-mode issue create --severity ... --kind ... --path ... --rule ...\` (no exploit detail in the body).${wf:+$nl$nl$wf}
 5. A ticket you cannot deliver does not stop the others: remove its commits from the branch (rebase them
-   out) and leave its \`Closes\` out of the pull request. It goes back alone.
+   out) and leave its \`Closes\` out of the pull request. It goes back alone.${bar:+$nl$nl$bar}
 
 ${dec}
 

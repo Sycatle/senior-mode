@@ -1830,6 +1830,8 @@ start() {
   fi
   item_set "$issue" Status "In progress"
   characterize_notice "$issue" "$( (item_get "$issue" Paths) 2>/dev/null || true)" "$path" || true
+  # A person opening the ticket sees the bar its Paths are held to (#483); a run session has it in its prompt.
+  [ -n "${SENIOR_MODE_RUN:-}" ] || (cd "$path" && digest_tickets "$issue") || true
   cycle_start "$issue"
 }
 

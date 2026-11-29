@@ -23,6 +23,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `board.sh`: Project items and fields, `issue create`, security alerts, `ready`, `pick`, `start`.
 - `architecture.sh`: `architecture` (the generated map and its block in `docs/architecture.md`).
 - `rules.sh`: `rules-check` (the code rules engine: packs in `plugins/senior-mode/rules/`, pattern and tool rules on the diff, `rules.off`).
+- `digest.sh`: `rules --paths` (the bar of a ticket's Paths in 40 lines: checks, architecture rules, shared code; in the run/serve prompts and `start`).
 - `ratchet.sh`: `ratchet` (the lint and coverage baseline of legacy code, `ratchet-check` step of `check`, `check --update-baseline`).
 - `release.sh`: `release` (release-please). `check.sh`: `check`, spec drift, `security_verdict`, `publish`.
 - `journeys.sh`: the `journeys` step of `check` (journeys declared in accepted specs, selected by the diff, each with its test file).
@@ -44,8 +45,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `org.sh`: the organization layer (`org_layer_read`: fetch, cache and conditional read of `<owner>/.github`), its file and `setup org` (the organization's template Project, its pull request on `<owner>/.github`, `--print-ruleset`).
 - `status.sh`: `status` (board drift, decisions, dashboard, hierarchy, `--fix`, local facts, the command).
 - `status.d/<name>.sh`: the status sections (one per feature: a JSON part, its order, its text), sourced by a glob; the recipe is at the top of `status.sh`.
-- `status-hygiene.sh`: the repository hygiene (stale pull requests, branches, superseded, orphans) and its `--fix` repairs.
-- `status-board.sh`: cycle (iteration) fields, board archive, Project status updates, health of the Project.
+- `status-hygiene.sh`: repository hygiene (stale pull requests, branches, orphans), `--fix`. `status-board.sh`: cycles, board archive, Project health.
 - `retro.sh`: `retro` (facts of the period: history, runs, usage, checks, calibration, iteration).
 - `statusline.sh`: `statusline` and `setup statusline`.
 - `context.sh`: `context` (the session briefing: selection, ranking and budget of specs, ADRs and notes).

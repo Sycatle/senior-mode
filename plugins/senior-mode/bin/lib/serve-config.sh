@@ -27,6 +27,9 @@ SERVE_CONFIG_INTS=(
   autonomy.minMemoryMB:SERVE_MIN_MEM:0
   autonomy.parallel:SERVE_PARALLEL:1
   autonomy.maxConsecutiveFailures:RUN_MAXFAIL:1
+  stuck.tokens.S:SERVE_STUCK[S]:1
+  stuck.tokens.M:SERVE_STUCK[M]:1
+  stuck.tokens.L:SERVE_STUCK[L]:1
 )
 
 # The settings of the base branch's config as one JSON object {key: string}: the keys above, autonomy.escalate, autonomy.merge

@@ -283,7 +283,7 @@ serve_settled() {
     notify recovered "" "#$n: the session ran again after $count transient ends in a row"
   fi
   rm -f "$SERVE_DIR/$n.transient" "$SERVE_DIR/$n.resumed" "$SERVE_DIR/$n.retry" "$SERVE_DIR/$n.model" "$SERVE_DIR/startup-streak" \
-    "$SERVE_DIR/launch-backoff-until" "$SERVE_DIR/limit-streak" "$SERVE_DIR/$n.envfail" "$SERVE_DIR/$n.envhold" "$SERVE_DIR/$n.apierror"
+    "$SERVE_DIR/launch-backoff-until" "$SERVE_DIR/limit-streak" "$SERVE_DIR/$n.envfail" "$SERVE_DIR/$n.envhold" "$SERVE_DIR/$n.apierror" "$SERVE_DIR/$n.diagnosis"
 }
 
 # A session of the ticket $1 ended on a problem of the environment ($2 the cause, $3 the diagnosis): the ticket goes back

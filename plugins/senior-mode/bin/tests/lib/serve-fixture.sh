@@ -133,6 +133,12 @@ fi
 n=$(sed -nE 's#.*/senior-mode/worktrees/[^/]+/(review-|idea-)?([0-9]+)(-[rb][0-9]+)?$#\2#p' <<<"$PWD")
 [ -n "$n" ] || exit 0
 printf '%s\n' "${*:1:$#-1}" >"$FIX/args-$n"
+# $FIX/transcript-<n>: the transcript the session writes (#360), where claude keeps it: $CLAUDE_CONFIG_DIR/projects/<cwd>/<--session-id>.jsonl.
+for ((i = 0; i < $#; i++)); do [ "${args[i]}" != --session-id ] || sid=${args[i + 1]}; done
+if [ -n "${sid:-}" ] && [ -f "$FIX/transcript-$n" ]; then
+  mkdir -p "$CLAUDE_CONFIG_DIR/projects/-work-tree"
+  cp "$FIX/transcript-$n" "$CLAUDE_CONFIG_DIR/projects/-work-tree/$sid.jsonl"
+fi
 fx=$FIX/claude-$n-$model-${SENIOR_MODE_ROLE:-}
 # The k-th session of that ticket, model and role plays <fixture>.<k> when it exists; the prompt it got is kept.
 k=$(($(cat "$FIX/calls-$n-$model-${SENIOR_MODE_ROLE:-}" 2>/dev/null || echo 0) + 1))

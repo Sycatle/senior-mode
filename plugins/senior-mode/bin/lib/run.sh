@@ -219,6 +219,14 @@ run_tmux_start() {
   return 1
 }
 
+# A new session id: a lowercase UUID.
+run_session_id() {
+  local id
+  id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen 2>/dev/null) || return 1
+  [[ ${id,,} =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] || return 1
+  echo "${id,,}"
+}
+
 # Writes the script of a ticket session on a model and starts it in a window of the tmux session
 # senior-mode-run, else in the background. serve gives a session a role (RUN_ROLE[<n>], the SENIOR_MODE_ROLE the
 # guards read) and may give it a directory of its own (RUN_CWD[<n>]); run gives none. The script leaves <n>.exit when the session ends. A window
@@ -226,9 +234,11 @@ run_tmux_start() {
 # leave <n>.exit, and run would wait for the whole timeout.
 # shellcheck disable=SC2016 # lines of the script, expanded when it runs
 run_launch() {
-  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json
+  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid=""
   local -a SESSION_FLAGS
-  rm -f "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.pgid"
+  rm -f "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.pgid" "$RUN_DIR/$n.sid"
+  # The id of the session (#360): claude writes its transcript, live, to <projects>/<cwd>/<id>.jsonl, which the watchdog reads.
+  if [ "$(config_get agent.command)" = claude ] && sid=$(run_session_id); then state_put "$RUN_DIR/$n.sid" "$sid"; else sid=""; fi
   RUN_MODEL[$n]=$model
   RUN_STARTED[$n]=$SECONDS
   dir=${RUN_CWD[$n]:-${RUN_WT[$n]}}
@@ -246,6 +256,7 @@ run_launch() {
     # Through `slot` (#153): a slot of its own, among the ${parallel:-autonomy.parallel} of the run.
     printf 'SENIOR_MODE_RUN=1 %sSENIOR_MODE_RUN_OUTCOME=%q SENIOR_MODE_RUN_PLAN=%q SENIOR_MODE_SLOTS=%q %q slot -- %q -p --model %q --permission-mode bypassPermissions --output-format %s' \
       "${RUN_ROLE[$n]:+SENIOR_MODE_ROLE=${RUN_ROLE[$n]} }" "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.plan" "${parallel:-$(config_get autonomy.parallel)}" "$SELF" "$RUN_CLAUDE" "$model" "$fmt"
+    [ -z "$sid" ] || printf ' --session-id %q' "$sid"
     [ ${#SESSION_FLAGS[@]} -eq 0 ] || printf ' %q' "${SESSION_FLAGS[@]}"
     printf ' "$(cat %q)" >%q 2>%q\n' "$RUN_DIR/$n.prompt" "$RUN_DIR/$n-$model.json" "$RUN_DIR/$n-$model.log"
     echo 'rc=$?'
@@ -368,7 +379,7 @@ run_start() {
 # instead (#820): only the lead owns the branch, so the others would stay In progress with no branch and no pull request;
 # needs-human holds them until a person removes it.
 run_halt() {
-  local s=$1 reason=$2 log=$3 intro=$4 what=$5 n status="the Status is unchanged"
+  local s=$1 reason=$2 log=$3 intro=$4 what=$5 extra=${6:-} n status="the Status is unchanged"
   case ${RUN_ROLE[$s]:-ticket} in
     reviewer | integrator | framer) ;;
     *) [ -z "${RUN_BATCH[$s]:-}" ] || status="the Status is back to Ready, and needs-human keeps it from being picked" ;;
@@ -379,7 +390,9 @@ run_halt() {
       echo "#$n: could not label the ticket needs-human" >&2
     gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="$intro: $reason
 
-$what \`$log\`. The branch \`${RUN_BRANCH[$n]}\` is kept as it was, in the worktree \`${RUN_WT[$n]}\`; $status. A person decides what happens next." \
+$what \`$log\`. The branch \`${RUN_BRANCH[$n]}\` is kept as it was, in the worktree \`${RUN_WT[$n]}\`; $status. A person decides what happens next.${extra:+
+
+$extra}" \
       >/dev/null || echo "#$n: could not comment on the ticket" >&2
     [ "$status" = "the Status is unchanged" ] || (item_set "$n" Status Ready) >/dev/null || echo "#$n: could not set the Status back to Ready" >&2
     run_record "$n" failed "$reason" "$s"

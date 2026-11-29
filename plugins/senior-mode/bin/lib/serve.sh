@@ -190,14 +190,14 @@ serve_loop() {
   local interval old sleeper steps step size
   local -a running=() RUN_MERGED=() RUN_NOT_DONE=() RUN_REVIEWED=() RUN_NOT_REVIEW=() RUN_WAITING=() RUN_FAILED=() RUN_PRS=()
   local -A RUN_TITLE=() RUN_BRANCH=() RUN_WT=() RUN_MODEL=() RUN_ESCALATED=() RUN_REASON=() RUN_STARTED=() RUN_ROLE=() RUN_CWD=() RUN_BATCH=()
-  local -A SERVE_PR=() SERVE_SHA=() SERVE_SIZE=() SERVE_NOTED=() WD_TICK=() WD_START=() WD_SIG=() WD_BASE=() WD_AT=()
+  local -A SERVE_PR=() SERVE_SHA=() SERVE_SIZE=() SERVE_NOTED=() WD_TICK=() WD_START=() WD_SIG=() WD_BASE=() WD_AT=() WD_TSIZE=() WD_TAT=()
   local RUN_WATCH=wd_watch SERVE_STALL SERVE_STARTUP_MIN
   local RUN_TOKEN RUN_SLUG RUN_BASE RUN_DIR RUN_ROOT RUN_STAMP="" RUN_CLAUDE RUN_MERGE RUN_ESCALATE RUN_MAXFAIL RUN_PROTECTION RUN_REQUIRED RUN_GLOBS RUN_ZONES_KNOWN RUN_TIMEOUT
   local RUN_FAILS=0 RUN_STOP="" RUN_ON_EXIT=serve_end RUN_ON_VANISH=serve_vanished RUN_FINISH=serve_finish RUN_PROMPT=serve_prompt RUN_PROMPT_BATCH=serve_prompt_batch RUN_LAUNCH_LOG RUN_RECONCILE=1
   local SERVE_DIR SERVE_COMMON SERVE_TERM=false SERVE_PARALLEL SERVE_PER_HOUR SERVE_TICKETS_PER_HOUR SERVE_MIN_MEM SERVE_COOLDOWN SERVE_GRACE
   local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
   local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT=""
-  local -A SERVE_TIMEOUT=()
+  local -A SERVE_TIMEOUT=() SERVE_STUCK=()
   run_prepare serve
   # ADR 0018: under serve everything green merges, unless the repository sets autonomy.merge itself.
   jq -e '(.autonomy // {}) | has("merge")' "$(config_file)" >/dev/null || RUN_MERGE=true
@@ -227,6 +227,8 @@ serve_loop() {
       die "autonomy.sessionTimeoutBySize.$size must be a whole number of minutes from 1 to 1440, not ${SERVE_TIMEOUT[$size]}"
     [ "${SERVE_TIMEOUT[$size]}" -le "$RUN_TIMEOUT" ] || RUN_TIMEOUT=${SERVE_TIMEOUT[$size]}
   done
+  # The tokens a session may use before the watchdog stops it as stuck (#360), by Size.
+  for size in S M L; do SERVE_STUCK[$size]=$(serve_int "stuck.tokens.$size" 1); done
   maintenance_reserved "$SERVE_PARALLEL" >/dev/null
   # A ticket costs several role sessions (#355): the safety cap is 6 per slot unless the repository sets one.
   [ "$SERVE_PER_HOUR" -gt 0 ] || SERVE_PER_HOUR=$((6 * SERVE_PARALLEL))

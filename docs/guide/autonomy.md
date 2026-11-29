@@ -197,6 +197,17 @@ hours, what waits for a human, the tokens and their estimated cost, the work in 
 (`reason` is the same in words, `digest` the facts). Nothing is sent when nothing was merged or closed and no token
 was used. The day of the last attempt is kept in `.git/senior-mode/serve/digest-at`.
 
+### Dead-man's switch
+
+With `notify.heartbeat.url`, `serve` pings a service that alerts you when the pings stop (ntfy, healthchecks.io, a
+webhook). At the end of a completed poll, once `notify.heartbeat.interval` seconds (300) have passed since the last
+ping, one `POST` goes to the URL with a text body of three lines: `state=running`, `state=held:<cause>` (a hold of
+the launches, `held:disk` for instance) or `state=paused:breaker`; `sessions=#12,#13`, the running sessions;
+`lastMerge=<UTC time>` of the last merge `serve` made, or `never`. Set the service to alert after 3 missed intervals. A held or paused
+`serve` still pings: it is alive, and the hold has its own alert. A poll that is stuck sends nothing, so the silence is the
+alarm. A ping that fails (a 500, an unreachable service) is said on stderr, without the URL, and never fails the poll;
+the time of the last attempt is kept in `.git/senior-mode/serve/heartbeat-at`. Nothing is sent when the URL is empty.
+
 Once a day `serve` also reads the [knowledge notes](configuration.md#knowledge-notes) of the base branch. A note with more than
 `knowledge.churnCommits` (default 15) commits on its `paths` since its `verified` day, or verified more than
 `knowledge.staleMonths` (default 6) months ago, gets one ticket `chore(knowledge): re-verify <slug>`: size S, priority P2,

@@ -45,7 +45,7 @@ green "$sha90"
 : >"$trace"
 fresh
 once || fail "AD: serve failed: $(cat "$work/out")"
-grep -q '^app-' "$CLAUDE_LOG" && fail "AD: an integrator session started for an additive conflict: $(cat "$CLAUDE_LOG")"
+grep -q '^app-' "$CLAUDE_LOG" && fail "AD: an integrator session started for an additive conflict: $(cat "$CLAUDE_LOG") $(cat "$work/out")"
 new90=$(remote_sha feat/90-x)
 [ "$new90" != "$sha90" ] || fail "AD: the branch was not pushed: $(cat "$work/out")"
 git -C "$repo" merge-base --is-ancestor origin/main "$new90" || fail "AD: the pushed branch is not on main"

@@ -289,12 +289,18 @@ serve_rebase() {
 # The pull request $2 of ticket $1 (branch $3) conflicts with its base only in files of serve.sharedPaths (#719): serve
 # rebases the branch itself in a worktree, resolves each conflicted file with the additive merge (lib/additive.sh), pushes
 # with --force-with-lease on that branch only, says so on the pull request and requalifies the new head (serve_requalify).
-# Returns 0 when it did; 1 when it did not (nothing is left behind, the reason is logged): the integrator takes over.
+# Returns 0 when it did, or when the branch already has the base (a stale state); 1 when it did not (nothing is left behind,
+# the reason is logged): the integrator takes over.
 serve_additive() {
   local t=$1 pr=$2 ref=$3 paths wt old new files f why="" rc=0 all="" tmp b o th
   paths=$(additive_shared_paths)
   [ -n "$paths" ] || return 1
   old=$(git rev-parse "origin/$ref" 2>/dev/null) || return 1
+  if git merge-base --is-ancestor "$RUN_BASE" "$old" 2>/dev/null; then
+    # The branch already has the base (the train, or an earlier call of this poll, resolved it): the state read is stale.
+    echo "#$t: pull request #$pr already has $RUN_BASE in its branch; looking again at the next poll"
+    return 0
+  fi
   wt=$(worktree_path "$RUN_ROOT" "additive-$t")
   git worktree remove --force "$wt" 2>/dev/null || true
   git worktree add -q --detach "$wt" "$old" 2>/dev/null || return 1

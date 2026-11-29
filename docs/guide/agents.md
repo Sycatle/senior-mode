@@ -1,6 +1,6 @@
 # Agents
 
-senior-mode ships eight agents, each with a narrow job, a pinned model and only the tools that job needs.
+senior-mode ships nine agents, each with a narrow job, a pinned model and only the tools that job needs.
 
 The main session routes work to them; it does not read code at length. The design is in
 [spec §9](../specs/0001-senior-mode.md#9-agent-team) and [ADR 0004](../adr/0004-model-routing.md).
@@ -17,6 +17,7 @@ The main session routes work to them; it does not read code at length. The desig
 | `reviewer` | opus / high | 30 | Read, Grep, Glob, Bash (no Edit, Write) | review, spec | Fresh-context review and merge verdict |
 | `security` | opus / high | 30 | Read, Grep, Glob, Bash (no Edit, Write) | review | Security pass on protected zones and L tickets |
 | `ops` | haiku / low | 20 | Bash, Read | commit | Issues, board fields, PRs, statuses, merges, releases |
+| `browser` | haiku / low | 15 | Bash, Read | none | Screenshots of a UI pull request (`senior-mode shots`), one retry |
 
 Values come from each agent's frontmatter in `plugins/senior-mode/agents/`.
 
@@ -116,6 +117,16 @@ Runs bookkeeping with `gh`, `git` and the `senior-mode` script: tickets, board f
 requests, releases. It merges only with `gh pr merge <pr> --rebase --delete-branch`, only when told
 to, only when `senior-mode/ci`, `senior-mode/review` and `senior-mode/security` are green, and never a `needs-human` pull
 request. It skips `CLAUDE.md`, which it never needs.
+
+## `browser`
+
+Takes the before and after screenshots of a [UI pull request](../specs/328-safety-and-steering.md#4-ui-tickets-a-preview-and-before-and-after-screenshots)
+that has none yet, by running [`senior-mode shots <pr>`](commands.md#the-senior-mode-script). When it fails it reads the
+failure output, retries once, then reports the reason; it never edits code (it has Bash and Read only). Otherwise it reads
+`shots.json` (page errors, `console.error` count and requests with status 400 or more, per route and viewport) and reports
+what the capture found. A screen that needs state (a login, a click) is covered by a journey, whose Playwright run saves its
+screenshots into `SENIOR_MODE_SHOTS_DIR`, which the agent reads. The reviewer of a UI pull request with no screenshots yet
+is told to start it; judging the rendering stays with the reviewer.
 
 ## How they are used
 

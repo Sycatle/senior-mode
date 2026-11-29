@@ -34,8 +34,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `setup-board.sh`: Project creation, migration, fields, cycles, board workflows.
 - `setup.sh`: `setup github` (CODEOWNERS, ruleset, labels) and `setup repo` (presets, hooks, CLAUDE.md).
 - `packages.sh`: monorepo `packages` (workspaces, Cargo, Go modules) for `setup repo`, and `install_plan` for `start`.
-- `setup-knowledge.sh`: `setup repo --knowledge` (migration to the long-lived project layout: ADR paths, notes from agent drafts, vision draft,
-  baseline, labels, maintenance epic, orphans).
+- `setup-knowledge.sh`: `setup repo --knowledge` (migration to the long-lived project layout: ADR paths, notes, vision draft, baseline, labels).
 - `survey.sh`: `survey` (measures as JSON) and the architecture survey of `setup repo --adopt` on a legacy project (drafts in `.claude/survey/`).
 - `debt.sh`: debt tickets (`setup repo --adopt --debt`, serve's `debt_poll`): baselines and dormant zones into ranked gardening tickets.
 - `setup-workflow.sh`: detection of the project's workflow for `setup repo` (`--dry-run`, `--adopt`).
@@ -54,6 +53,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `retro-learn.sh`: failure causes, improvement tickets and the adaptive routing proposal (`retro_route`, pure `routing_decide`) of `retro`.
 - `retro-notes.sh`: notes to merge or delete and agent memory drafts, the facts of the `retro` knowledge pull request.
 - `retro-proof.sh`: the run proof of `retro` (merge gate audit, metrics of the period) and `serve`'s hourly snapshot (`snapshots.jsonl`).
+- `ledger.sh`: the cost ledger (`ledger_append`, `ledger_rebuild`, `ledger_running`, `ledger_sum`; `ledger-YYYY-MM` in the serve dir, `serve_step_09_ledger`).
 - `skeleton.sh`: red test skeletons of `start` and their `ready` check.
 - `clean.sh`: `clean` (branches, worktrees).
 - `run.sh`: `run` (ticket sessions, review, merge, report) and its helpers, `notify`. `decide.sh`: the decision marker of `notify --option`, `notify_plain`, `DECIDE_DEF` (jq), the expiry step.

@@ -236,6 +236,8 @@ run_session_id() {
 run_launch() {
   local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid="" mode idflag=--session-id prompt=$RUN_DIR/$1.prompt
   local -a SESSION_FLAGS
+  # The session this one follows, if it was stopped, is in the ledger before its files are replaced (#460).
+  ledger_append "$n"
   # A session that follows an interrupted one resumes it, or starts again from a checkpoint (#388).
   mode=$(run_relaunch "$n")
   [ -z "$mode" ] || prompt=$RUN_DIR/$n.relaunch
@@ -1471,6 +1473,7 @@ run_reap() {
   for n in "${running[@]}"; do
     if [ -f "$RUN_DIR/$n.exit" ]; then
       run_session_result "$n"
+      ledger_append "$n"
       fault_point after-exit-read
       if [ -n "${RUN_ON_EXIT:-}" ] && "$RUN_ON_EXIT" "$n"; then continue; fi
       "${RUN_FINISH:-run_finish}" "$n" && continue

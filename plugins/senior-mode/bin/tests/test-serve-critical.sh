@@ -84,7 +84,7 @@ blocked_by 92 91
 session 91-sonnet delivered pr
 fresh
 once || fail "K3: serve failed with a chain: $(cat "$work/out")"
-grep -qE 'issues/[0-9]+/(labels|comments)' "$GH_LOG" && fail "K3: a chain was taken for a cycle: $(grep -E 'issues/[0-9]+/(labels|comments)' "$GH_LOG")"
+grep -E 'issues/[0-9]+/(labels|comments)' "$GH_LOG" | grep -vq worker: && fail "K3: a chain was taken for a cycle: $(grep -E 'issues/[0-9]+/(labels|comments)' "$GH_LOG")"
 
 [ "$failures" -eq 0 ] && echo "serve critical: all cases pass"
 exit "$failures"

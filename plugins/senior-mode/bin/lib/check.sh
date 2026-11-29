@@ -1240,6 +1240,60 @@ check_cache_key() {
   } | sha256sum | cut -d' ' -f1
 }
 
+# The clock of the check times, in milliseconds: the file SENIOR_MODE_CHECK_CLOCK holds it in the tests, which move it
+# from a fixture check instead of waiting; anywhere else, now_ms.
+check_now_ms() {
+  if [ -n "${SENIOR_MODE_CHECK_CLOCK:-}" ]; then cat "$SENIOR_MODE_CHECK_CLOCK"; else now_ms; fi
+}
+
+# The milliseconds $1 as a time to read: "3m10s", "2m", "45s".
+check_duration() {
+  local s=$((($1 + 500) / 1000))
+  if [ "$s" -lt 60 ]; then
+    printf '%ds' "$s"
+  elif [ $((s % 60)) -eq 0 ]; then
+    printf '%dm' $((s / 60))
+  else
+    printf '%dm%ds' $((s / 60)) $((s % 60))
+  fi
+}
+
+# Appends the time of the check $1 to senior-mode/check-times.jsonl of the common git directory (#480): $2 its milliseconds,
+# $3 `pass`, `warn` or `fail`, $4 the branch. One line a check, `ts`, `branch`, `check`, `seconds`, `status`.
+check_time_record() {
+  local dir ts n
+  dir=$(git rev-parse --path-format=absolute --git-common-dir) && mkdir -p "$dir/senior-mode" 2>/dev/null || return 0
+  n=$(serve_now)
+  ts=$(date -u -d "@$n" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$n" +%Y-%m-%dT%H:%M:%SZ)
+  jq -nc --arg ts "$ts" --arg b "$4" --arg c "$1" --argjson ms "$2" --arg s "$3" \
+    '{ts: $ts, branch: $b, check: $c, seconds: ($ms / 1000), status: $s}' >>"$dir/senior-mode/check-times.jsonl" 2>/dev/null || true
+}
+
+# Files the ticket for the check $1, the slowest of a run of $2 over the budget (#480, spec 474 §6): `issue create` reuses
+# the open issue of the same title, so a slow check never opens two. Its body holds the last 5 times of the check.
+check_budget_ticket() {
+  local name=$1 title body dir paths="" out n
+  title="perf(check): $name is the slowest check over the budget"
+  dir=$(git rev-parse --path-format=absolute --git-common-dir) || return 0
+  body=$(mktemp)
+  {
+    printf '## Context\n\n`senior-mode check` took %s, over the %s `check.budget`; `%s` is the slowest check.\n\n' "$2" "$3" "$name"
+    printf 'The last times of `%s`:\n\n' "$name"
+    jq -r --arg n "$name" 'select(.check == $n and .seconds > 0) | "- \(.ts) \(.branch): \(.seconds)s (\(.status))"' \
+      "$dir/senior-mode/check-times.jsonl" 2>/dev/null | tail -n 5
+    printf '\n## Acceptance criteria\n\n- Given the tier 2 checks, when `senior-mode check` runs, then `%s` takes much less than it does now and the run fits the budget.\n' "$name"
+  } >"$body"
+  ! jq -e '.project.fields.Paths.id' "$(config_file)" >/dev/null 2>&1 || paths=.claude/senior-mode.json
+  if out=$("$SELF" issue create --title "$title" --body-file "$body" --size S --priority "P2 later" --type task \
+    ${paths:+--paths "$paths"} </dev/null) && n=$(sed -nE '1s/^#([0-9]+) .*/\1/p' <<<"$out") && [ -n "$n" ]; then
+    gh_retry api "repos/$(repo_slug)/issues/$n/labels" -f "labels[]=check-budget" >/dev/null || echo "warning: could not label #$n check-budget" >&2
+    echo "note: $(head -n 1 <<<"$out")"
+  else
+    echo "warning: the ticket for the slowest check was not filed: $title" >&2
+  fi
+  rm -f "$body"
+}
+
 # The file that says the tree of HEAD passed the checks (#876): one per tree hash, in the common git directory, so every
 # worktree and every branch name shares it. The pre-push hook (`check --changed`) skips its run when it exists.
 check_green_file() {
@@ -1370,7 +1424,7 @@ check() {
   local file root count i name cmd output passed=0 failed="" state description names cmds started took scope="" log rundir runtmp ci_only=false jobs="[]" job
   local flaky="" fl waiting="" ci_failed="" st url free pre_push=false changed=false update=false a label vext vcmd preset nbuiltin vc
   local changed_list="" changed_scope="" sel all=false pk="" pkdesc="" pdir pcmd found idx argc=$# tier_only="" tier run2=true run3=false tier_errors urc=0 no_cache=false ckey inp cdir publish_sha="" since
-  local green="" narrow="" allpaths outside warned=false
+  local green="" narrow="" allpaths outside warned=false cbranch ms spent=0 slow="" slow_ms=0 budget
   local -a bases=()
   local -A variant=()
   while [ $# -gt 0 ]; do
@@ -1597,6 +1651,7 @@ check() {
   # Parallel sessions run `check` at the same time (#295): this run has a directory of its own, mktemp's name
   # being unique, for its output and for the TMPDIR its checks see, so that no two runs share a temp path.
   rundir=$(mktemp -d)
+  cbranch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)
   output=$rundir/output
   mkdir "$rundir/tmp"
   for ((i = 0; i < count; i++)); do
@@ -1639,9 +1694,10 @@ check() {
     if [ -n "$ckey" ] && [ -f "$cdir/$ckey" ]; then
       passed=$((passed + 1))
       echo "ok    $label (cached)"
+      check_time_record "$name" 0 pass "$cbranch"
       continue
     fi
-    started=$(now_ms)
+    started=$(check_now_ms)
     runtmp=$rundir/tmp
     # End-to-end suites are heavy: parallel tickets share e2e.slots of them per machine. Their lock is
     # machine-wide, so only the suite gets the private TMPDIR, not the lock (its fallback directory is in TMPDIR).
@@ -1653,7 +1709,11 @@ check() {
     # fixture would write into this repository.
     if (cd "$root" && for v in $(git rev-parse --local-env-vars); do unset "$v"; done && export TMPDIR=$runtmp && bash -c "$cmd") \
       >"$output" 2>&1; then
-      took=$(since_ms "$started")
+      ms=$(($(check_now_ms) - started))
+      took=$(printf '%d.%ds' $((ms / 1000)) $((ms % 1000 / 100)))
+      check_time_record "$name" "$ms" pass "$cbranch"
+      spent=$((spent + ms))
+      [ "$ms" -le "$slow_ms" ] || { slow=$name slow_ms=$ms; }
       passed=$((passed + 1))
       # A check with nothing to do says so on its first line; show why instead of a bare ok.
       if [[ $(head -n 1 "$output") == "skipped: "* ]]; then
@@ -1670,16 +1730,21 @@ check() {
       fl=$(sed -n 's/^warning: flaky: \([^ ]*\) .*/\1/p' "$output" | paste -sd, -)
       [ -z "$fl" ] || flaky+="${flaky:+,}$fl"
     else
-      took=$(since_ms "$started")
+      ms=$(($(check_now_ms) - started))
+      took=$(printf '%d.%ds' $((ms / 1000)) $((ms % 1000 / 100)))
+      spent=$((spent + ms))
+      [ "$ms" -le "$slow_ms" ] || { slow=$name slow_ms=$ms; }
       # A new check (`since`) only warns during its period (#481); the built-in checks have no `since`.
       since=""
       [ "$i" -lt "$nbuiltin" ] || since=$(jq -r --arg n "${bases[i]}" '[.checks[]? | select(.name == $n) | .since // empty][0] // empty' "$file")
       if [ -n "$since" ] && check_warn_active "$since"; then
         passed=$((passed + 1))
         warned=true
+        check_time_record "$name" "$ms" warn "$cbranch"
         echo "warn  $label ($took): new since $since, it blocks once its warning period is over"
       else
         failed="${failed:+$failed, }$name"
+        check_time_record "$name" "$ms" fail "$cbranch"
         echo "FAIL  $label ($took)"
       fi
       # The audit lists every blocking advisory (it caps them itself); another check shows one line per finding, else its last lines.
@@ -1694,6 +1759,15 @@ check() {
   done
   rm -rf "$rundir"
   rm -f "$scope" "$changed_scope"
+  # A tier 2 run over `check.budget` names its slowest check; a cached check counted zero, and --all or --tier 3 has no budget (#480).
+  if [ "$run2" = true ] && [ "$run3" = false ]; then
+    budget=$(config_get check.budget 2>/dev/null) || budget=120
+    [[ $budget =~ ^[1-9][0-9]*$ ]] || budget=120
+    if [ "$spent" -gt $((budget * 1000)) ]; then
+      echo "warning: check took $(check_duration "$spent"), over the $(check_duration $((budget * 1000))) budget; slowest: $slow ($(check_duration "$slow_ms"))"
+      [ -z "${SENIOR_MODE_RUN:-}" ] || check_budget_ticket "$slow" "$(check_duration "$spent")" "$(check_duration $((budget * 1000)))"
+    fi
+  fi
   free=""
   if [ "$run2" = true ]; then
     spec_drift_warn

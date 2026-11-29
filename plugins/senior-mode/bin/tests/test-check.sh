@@ -26,6 +26,17 @@ case "$*" in
     else cat "$FIX/item" 2>/dev/null || exit 1; fi ;;
   "api repos/acme/app/commits/"*"/status --jq "*) all=$*; jq -r "${all#*--jq }" "$FIX/status" 2>/dev/null || true ;;
   "api repos/acme/app/commits/"*"/pulls --jq "*) echo 12 ;;
+  # The tickets `check` files for a slow check (#480): kept in $FIX/issues.json when the test made it.
+  "issue list"*) [ ! -f "$FIX/issues.json" ] || cat "$FIX/issues.json" ;;
+  "issue create"*)
+    [ -f "$FIX/issues.json" ] || exit 0
+    n=$(jq '[42, (.[].number + 1)] | max' "$FIX/issues.json")
+    jq --argjson n "$n" --arg t "$(grep -oE -- '--title .* --body-file' <<<"$*" | sed -E 's/^--title //; s/ --body-file$//')" \
+      --rawfile b "$(sed -E 's/.*--body-file ([^ ]*).*/\1/' <<<"$*")" '. + [{number: $n, title: $t, body: $b, labels: []}]' \
+      "$FIX/issues.json" >"$FIX/i" && mv "$FIX/i" "$FIX/issues.json"
+    echo "https://github.com/acme/app/issues/$n" ;;
+  "api repos/acme/app/issues/"*"/labels -f labels[]="*) echo '[]' ;;
+  "project item-add"*) echo ITEM ;;
 esac
 STUB
 chmod +x "$work/stub/gh"
@@ -1181,6 +1192,88 @@ grep -q 'checks\[0\].since: secret scan is a built-in check that never warns' "$
 config '{"audit":false,"checks":[{"name":"lint","run":"true","since":"last week"}]}'
 run check && fail "warn: a since that is not a date is accepted"
 grep -q 'checks\[0\].since must be a date' "$work/out" || fail "warn: the date error does not name the key: $(cat "$work/out")"
+
+# The time budget of a tier 2 run (#480, spec 474 §6): every check's time goes to check-times.jsonl, a run over `check.budget`
+# (120 seconds) warns and names the slowest check, and under run or serve files one ticket for it. The clock is the file
+# SENIOR_MODE_CHECK_CLOCK (milliseconds): a fixture check advances it instead of sleeping.
+clock="$work/clock"
+times="$repo/.git/senior-mode/check-times.jsonl"
+# shellcheck disable=SC2016 # the text of a fixture command, not shell
+tick() { printf 'echo $(($(cat %s) + %s)) >%s' "$clock" "$1" "$clock"; }
+bconfig() {
+  config "$(jq -n --arg a "$(tick "${1:-100000}")" --arg b "$(tick "${2:-50000}")" --argjson extra "${3:-{\}}" '{audit: false,
+    project: {id: "PVT_1", owner: "acme", number: 3, fields: {
+      Status: {id: "F_S", options: {Backlog: "o1", Ready: "o2"}}, Priority: {id: "F_P", options: {"P2 later": "o3"}},
+      Size: {id: "F_Z", options: {S: "o5"}}, Paths: {id: "F_Pa"}}},
+    checks: [{name: "slow", run: $a}, {name: "quick", run: $b}]} + $extra')"
+  git -C "$repo" update-ref refs/remotes/origin/main HEAD
+}
+brun() { (cd "$repo" && SENIOR_MODE_CHECK_CLOCK=$clock SENIOR_MODE_RETRY_DELAY=0 "$cli" "$@") >"$work/out" 2>&1; }
+bserve() { (cd "$repo" && SENIOR_MODE_RUN=1 SENIOR_MODE_CHECK_CLOCK=$clock SENIOR_MODE_RETRY_DELAY=0 "$cli" "$@") >"$work/out" 2>&1; }
+breset() { echo 0 >"$clock"; rm -f "$times" "$FIX/issues.json"; echo '[]' >"$FIX/issues.json"; }
+tline() { jq -c --arg c "$1" 'select(.check == $c)' "$times"; }
+bwarn='warning: check took .*, over the .* budget; slowest: '
+
+# Checks of 100 and 50 seconds are over the 2-minute budget: the run passes, the warning names the 100-second check,
+# and the times file has both lines with their seconds and status.
+bconfig
+breset
+brun check || fail "R: an over-budget run fails: $(cat "$work/out")"
+grep -q "^warning: check took 2m30s, over the 2m budget; slowest: slow (1m40s)$" "$work/out" || fail "R: the over-budget warning is missing or wrong: $(cat "$work/out")"
+[ "$(tline slow | jq -r '[.seconds, .status] | @tsv')" = $'100\tpass' ] || fail "R: the line of slow: $(tline slow)"
+[ "$(tline quick | jq -r '[.seconds, .status] | @tsv')" = $'50\tpass' ] || fail "R: the line of quick: $(tline quick)"
+jq -e 'select(.check == "slow") | (.ts | type) == "string" and (.branch | type) == "string"' "$times" >/dev/null || fail "R: a line lacks ts or branch: $(tline slow)"
+[ "$(wc -l <"$FIX/issues.json" | tr -d ' ')" -le 1 ] && [ "$(jq length "$FIX/issues.json")" = 0 ] || fail "R: a run outside run and serve filed a ticket: $(cat "$FIX/issues.json")"
+# A failing check is recorded as a failure, still timed.
+breset
+config "$(jq -c --arg a "$(tick 30000); exit 1" '.checks[0].run = $a' "$repo/.claude/senior-mode.json")"
+brun check && fail "R: a failing check passes"
+[ "$(tline slow | jq -r '[.seconds, .status] | @tsv')" = $'30\tfail' ] || fail "R: the line of a failed check: $(tline slow)"
+grep -q "$bwarn" "$work/out" && fail "R: a run under budget warns: $(cat "$work/out")"
+
+# Under serve, the same over-budget run twice files exactly one ticket, for the slowest check.
+bconfig
+breset
+bserve check || fail "R: an over-budget run under serve fails: $(cat "$work/out")"
+echo 0 >"$clock"
+bserve check || fail "R: the second run under serve fails: $(cat "$work/out")"
+[ "$(jq length "$FIX/issues.json")" = 1 ] || fail "R: two over-budget runs did not leave exactly one issue: $(cat "$FIX/issues.json")"
+[ "$(jq -r '.[0].title' "$FIX/issues.json")" = "perf(check): slow is the slowest check over the budget" ] || fail "R: the ticket title: $(cat "$FIX/issues.json")"
+jq -r '.[0].body' "$FIX/issues.json" | grep -q "100s (pass)" || fail "R: the ticket body lacks the times of the check: $(cat "$FIX/issues.json")"
+grep -q -- "issues/42/labels -f labels\[\]=check-budget" "$GH_LOG" || fail "R: the ticket is not labelled check-budget: $(grep labels "$GH_LOG")"
+grep -q -- "--single-select-option-id o3" "$GH_LOG" || fail "R: the ticket is not P2 later: $(grep item-edit "$GH_LOG")"
+grep -q -- "--single-select-option-id o5" "$GH_LOG" || fail "R: the ticket is not Size S: $(grep item-edit "$GH_LOG")"
+
+# A budget of 300 holds a 150-second run: no warning, no ticket.
+bconfig 100000 50000 '{"check":{"budget":300}}'
+breset
+bserve check || fail "R: $(cat "$work/out")"
+grep -q "$bwarn" "$work/out" && fail "R: a 150-second run warns under a budget of 300: $(cat "$work/out")"
+[ "$(jq length "$FIX/issues.json")" = 0 ] || fail "R: a ticket was filed under budget: $(cat "$FIX/issues.json")"
+
+# A cached check counts zero (and its line says so); --all and --tier 3 are not held to the budget.
+bconfig 100000 50000 '{"check":{"budget":60}}'
+config "$(jq -c '.checks[0].inputs = ["cache-src/**"]' "$repo/.claude/senior-mode.json")"
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+breset
+brun check || fail "R: $(cat "$work/out")"
+grep -q "$bwarn" "$work/out" || fail "R: the first run (150 s, budget 60) does not warn: $(cat "$work/out")"
+rm -f "$times"
+echo 0 >"$clock"
+brun check || fail "R: $(cat "$work/out")"
+grep -q '^ok    slow (cached)$' "$work/out" || fail "R: the check is not cached on the second run: $(cat "$work/out")"
+[ "$(tline slow | jq -r '[.seconds, .status] | @tsv')" = $'0\tpass' ] || fail "R: a cached check does not count zero: $(tline slow)"
+grep -q "^warning: check took 50s, over" "$work/out" && fail "R: 50 s is not over a budget of 60"
+config "$(jq -c '.checks[0].inputs = null | del(.checks[0].inputs) | .checks[1].tier = 3' "$repo/.claude/senior-mode.json")"
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+breset
+brun check --all || fail "R: check --all: $(cat "$work/out")"
+grep -q "$bwarn" "$work/out" && fail "R: --all is held to the budget: $(cat "$work/out")"
+[ "$(tline quick | jq -r .seconds)" = 50 ] || fail "R: --all does not record the times: $(tline quick)"
+breset
+brun check --tier 3 || fail "R: check --tier 3: $(cat "$work/out")"
+grep -q "$bwarn" "$work/out" && fail "R: --tier 3 is held to the budget: $(cat "$work/out")"
+grep -q 'warning: check took' "$work/out" && fail "R: --tier 3 warns"
 
 # #876: the pre-push gate (check --changed) skips a tree that already passed, whatever the branch name, and a check that declares
 # `paths` runs only when the diff touches them; a file outside every declared path runs the full list.

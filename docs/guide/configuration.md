@@ -45,6 +45,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `performance.bundle.command`, `performance.bundle.tolerance`, `performance.bundle.budgets` | `next-build` for Next.js, none otherwise; `5kB`; none | Where the [bundle budget](#ratchet-for-legacy-code) reads the gzip size of each route's JavaScript: `next-build` runs `commands.build` and reads `.next`, any other command prints a size-limit JSON report; how much a route may grow over its baseline (`B` or `kB`); and a size per route (`{ "/blog": "120kB" }`) that replaces the baseline of that route |
 | `checks` | from `commands` | The check list: `{ "name", "run" }` entries, run in order; an optional `"changed"` is the command `check --changed` runs on the changed files only, see [Changed checks](#changed-checks); an optional `"tier"` (2, the default, or 3) says [when it runs](#checks); an optional `"fix"` is the command that fixes what the check reports, printed as `fix: <command>` under a failure; an optional `"inputs"` (globs) turns on the [cache](#checks) of its successes; an optional `"since"` (`YYYY-MM-DD`) makes a failure [only warn](#checks) for `check.warnDays` days; an optional `"paths"` (globs) limits it, in `check --changed`, to the diffs that touch them, see [Changed checks](#changed-checks) |
 | `check.warnDays` | `14` | Days a check with a `since` only warns when it fails before it blocks; the first day after the period it blocks |
+| `check.budget` | `120` | The time budget of a tier 2 `check`, in seconds: a run over it [warns and files a ticket](#checks) for its slowest check |
 | `check.edit` | none | Tier 1 fixers, such as `["pnpm prettier --write {file}", "pnpm eslint --fix {file}"]`: after each `Edit`, `Write` or `MultiEdit`, the `edit-fix` hook runs them on the edited file, `{file}` standing for its quoted path, see [Checks](#checks) |
 | `protected` | preset's globs | Globs of [protected zones](autonomy.md#protected-zones): setup writes the preset's list (plus the framework's, for Next.js) when the key is absent and keeps yours, adding `.claude/senior-mode.json` and `.claude/senior-mode/**` (the levers: hooks, roles, overrides) at the end when it lacks them (an empty list stays empty), so what controls customization is code the owner reviewed; `senior-mode protected` and the reviewer read it, and `setup github` maps it to [CODEOWNERS](autonomy.md#code-owners) |
 | `ci.mode` | `local` | `local`, `actions` or `existing` (the project's own CI is reused, see [CI mode](#ci-mode)) |
@@ -476,6 +477,12 @@ and, in `actions` mode, the workflow all run it, from the repository root.
   directory (the 20 latest are kept) and its path is printed as `full log: <path>` under those lines.
   A check whose first output line is `skipped: <reason>` passes and prints `skip <name>: <reason>`,
   so a check that had nothing to do is visible instead of a silent `ok`.
+- `senior-mode check` keeps the time of every check in `senior-mode/check-times.jsonl` of the git directory: one line a check with
+  `ts`, `branch`, `check`, `seconds` and `status` (`pass`, `warn` or `fail`); a cached check is a line of 0 seconds. A tier 2 run
+  whose checks add up to more than `check.budget` seconds (120 by default) prints `warning: check took 3m10s, over the 2m budget;
+  slowest: test (1m50s)`. Under `run` or `serve` it also files `perf(check): <name> is the slowest check over the budget` (Size S,
+  `P2 later`, label `check-budget`, the last 5 times of the check in its body), reusing the open issue of that title, so a slow check
+  never opens two. A cached check counts zero, and `check --all` or `--tier 3` is not held to the budget.
 - A new check warns before it blocks. A check with `"since": "2026-11-27"` that fails prints `warn  <name>` with its findings and
   passes for `check.warnDays` days (14 by default) after that date; from the day after, it blocks as any check. `setup repo` stamps
   `since` (today) on every check it adds to a configuration that already had checks, and leaves the existing ones alone; a new

@@ -58,7 +58,8 @@
       "additionalProperties": false,
       "properties": {
         "edit": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Tier 1 fixers (formatter, lint --fix) run on the file the agent just wrote, `{file}` standing for its quoted path. They never block: at most 10 unfixed findings go back to the agent." },
-        "warnDays": { "type": "integer", "minimum": 0, "description": "Days a check or a code rule with a `since` only warns when it fails, before it blocks (default 14)." }
+        "warnDays": { "type": "integer", "minimum": 0, "description": "Days a check or a code rule with a `since` only warns when it fails, before it blocks (default 14)." },
+        "budget": { "type": "integer", "minimum": 1, "description": "The time budget of a tier 2 `check`, in seconds (default 120). A run over it warns and names its slowest check, and under `run` or `serve` files one ticket for that check; a cached check counts zero, and `--all` or `--tier 3` is not held to it." }
       }
     },
     "performance": {

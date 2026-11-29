@@ -42,6 +42,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `performance.migrations.linter`, `performance.migrations.paths` | none, `django-migration-linter` for Django; SQL or Django migrations | The linter `check` runs on [the migrations a branch adds or changes](#checks), `squawk` or `django-migration-linter`, and the globs that say which files are migrations |
 | `performance.bench.command`, `performance.bench.threshold` | none, `10` | The benchmark command: a [hot path](#checks) of a spec must name a benchmark, and the lookup of `check` reports `bench: not measured` without it; it writes a JSON object of benchmark name to median to the file `{out}` stands for, or prints it, and the percent a benchmark may be slower than on the base before [tier 3](#checks) fails it |
 | `performance.handlers` | the routes, handlers, api and server folders | Globs of the files that serve requests: the `blocking-in-handler` rule of the [`perf` pack](#code-rules) fails on a blocking call added under them; an empty list turns the rule off |
+| `performance.bundle.command`, `performance.bundle.tolerance`, `performance.bundle.budgets` | `next-build` for Next.js, none otherwise; `5kB`; none | Where the [bundle budget](#ratchet-for-legacy-code) reads the gzip size of each route's JavaScript: `next-build` runs `commands.build` and reads `.next`, any other command prints a size-limit JSON report; how much a route may grow over its baseline (`B` or `kB`); and a size per route (`{ "/blog": "120kB" }`) that replaces the baseline of that route |
 | `checks` | from `commands` | The check list: `{ "name", "run" }` entries, run in order; an optional `"changed"` is the command `check --changed` runs on the changed files only, see [Changed checks](#changed-checks); an optional `"tier"` (2, the default, or 3) says [when it runs](#checks); an optional `"fix"` is the command that fixes what the check reports, printed as `fix: <command>` under a failure; an optional `"inputs"` (globs) turns on the [cache](#checks) of its successes; an optional `"since"` (`YYYY-MM-DD`) makes a failure [only warn](#checks) for `check.warnDays` days; an optional `"paths"` (globs) limits it, in `check --changed`, to the diffs that touch them, see [Changed checks](#changed-checks) |
 | `check.warnDays` | `14` | Days a check with a `since` only warns when it fails before it blocks; the first day after the period it blocks |
 | `check.edit` | none | Tier 1 fixers, such as `["pnpm prettier --write {file}", "pnpm eslint --fix {file}"]`: after each `Edit`, `Write` or `MultiEdit`, the `edit-fix` hook runs them on the edited file, `{file}` standing for its quoted path, see [Checks](#checks) |
@@ -886,6 +887,23 @@ The baseline may also hold an `a11y` section, `{ "total": 3, "journeys": { "chec
 its baseline count fails the test with the rule id, the selector and the page (`label (critical) #email on /signup`); a moderate or minor
 one is printed and never fails. `senior-mode ratchet --init` freezes what the reports hold, `check --update-baseline` only lowers a
 count from the reports of the journeys that ran, and refuses, writing nothing, when a rule exceeds its entry or is not in the baseline.
+
+The baseline may also hold a `bundle` section, `{ "/": 88213, "/blog": 142500 }`: the gzip bytes of the JavaScript of each route. When the baseline has it
+(or `performance.bundle.budgets` names a route), the `ratchet` step reads the sizes from the build and compares them with the baseline:
+
+- `performance.bundle.command` says where the sizes come from. `next-build` (the default of a Next.js project) runs `commands.build` and reads
+  `.next/app-build-manifest.json` and `.next/build-manifest.json`: the JavaScript files of each page (of `_app` too, for the pages router),
+  gzipped, summed per route. Any other command prints a [size-limit](https://github.com/ai/size-limit) JSON report,
+  `[{ "name": "/blog", "size": 142500, "modules": [{ "name": "chart.js", "size": 9000 }] }]` (`modules` is optional).
+- A route **larger** than its baseline by more than `performance.bundle.tolerance` (default `5kB`) fails, naming the route, both sizes and, when
+  the report names its modules, the largest one (`bundle /blog: 151000 B gzip, the baseline says 142500 B (+8500 B, more than the 5000 B tolerance); largest module: chart.js (9000 B)`).
+- A route with an entry in `performance.bundle.budgets` is held to that budget instead of its baseline, tolerance included, and is never stale;
+  raising a budget is a change of `.claude/senior-mode.json`, which is protected.
+- A route **smaller** than its baseline fails `baseline stale` until `check --update-baseline` lowers the entry. The update never raises one.
+- A **new** route is never rejected: `check --update-baseline` records its size, and the hand edit that adds it is accepted. A hand edit that raises an
+  existing entry fails, like a lint count. `ratchet --init` freezes the bundle when the build reports it.
+- With no command (not Next.js and `performance.bundle.command` unset), or a build that reports no route, `check` warns
+  `bundle: not measured: set performance.bundle.command` and does not fail.
 
 A metric that cannot be read is `not measured`, never guessed: `ratchet` and `check` print `lint: not measured: set ratchet.lint.command`
 (no lint command with a machine format, or output in none of the known ones) or `coverage: not measured: set ratchet.coverage.report`

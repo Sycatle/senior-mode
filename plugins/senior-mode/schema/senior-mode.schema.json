@@ -65,6 +65,19 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "bundle": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "command": { "type": "string", "minLength": 1, "description": "Where the gzip size of each route's JavaScript comes from: `next-build` (the default of a Next.js project) runs the build and reads `.next`; any other command prints a size-limit JSON report (`[{ \"name\": \"<route>\", \"size\": <gzip bytes>, \"modules\": [{ \"name\", \"size\" }] }]`, modules optional). With none, `check` says `bundle: not measured`." },
+            "tolerance": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?( ?(B|kB))?$", "description": "How much a route may grow over its baseline, gzip, before `check` fails it (default 5kB)." },
+            "budgets": {
+              "type": "object",
+              "additionalProperties": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?( ?(B|kB))?$" },
+              "description": "A size per route (`{ \"/blog\": \"120kB\" }`) that replaces the baseline of that route."
+            }
+          }
+        },
         "bench": {
           "type": "object",
           "additionalProperties": false,

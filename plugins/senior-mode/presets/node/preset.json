@@ -14,7 +14,8 @@
   "frameworks": {
     "next": {
       "protected": ["middleware.*", "src/middleware.*", "proxy.*", "src/proxy.*"],
-      "ui": { "paths": ["app/**/*.tsx", "components/**", "**/*.css", "public/**"] }
+      "ui": { "paths": ["app/**/*.tsx", "components/**", "**/*.css", "public/**"] },
+      "performance": { "bundle": { "command": "next-build" } }
     }
   },
   "queries": { "prisma": { "template": "queries/prisma.ts", "helper": "test/support/query-count.ts" } },

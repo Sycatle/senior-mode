@@ -109,6 +109,34 @@ done
 echo '{"preset":"generic","sandbox":{"verbs":["gh release view","gh run list"]}}' >.claude/senior-mode.json
 "$SELF" config validate >"$work/out" 2>&1 || fail "config validate refused read-only verbs: $(cat "$work/out")"
 
+# The reviewer runs `shots` for its own pull request and pushes the `senior-mode/shots` branch, nothing next to them.
+shotsha=$(printf 'b%.0s' {1..40})
+allowed 13 senior-mode shots 6
+allowed 13 git push origin senior-mode/shots
+allowed 13 git push -q origin "$shotsha:refs/heads/senior-mode/shots"
+allowed 13 git push -q origin "${shotsha:0:7}:refs/heads/senior-mode/shots"
+allowed 13 git push origin c
+for argv in "senior-mode shots 5" "senior-mode shots 99" "senior-mode shots" "senior-mode shots 6 7" "senior-mode shots abc" \
+  "senior-mode shots 6 --repo x/y" "senior-mode shots --all" "senior-mode shots-all 6" \
+  "git push origin other" "git push origin senior-mode/shots-x" "git push origin senior-mode/shot" "git push origin refs/heads/main" \
+  "git push origin +senior-mode/shots" "git push --force origin senior-mode/shots" "git push -f origin senior-mode/shots" \
+  "git push --force-with-lease origin senior-mode/shots" "git push origin :senior-mode/shots" "git push --delete origin senior-mode/shots" \
+  "git push origin senior-mode/shots:main" "git push origin HEAD:senior-mode/shots" "git push origin senior-mode/shots c" \
+  "git push origin $shotsha:refs/heads/main" "git push origin $shotsha:senior-mode/shots-x" "git push origin +$shotsha:refs/heads/senior-mode/shots" \
+  "git push origin abc123:refs/heads/senior-mode/shots" "git push upstream senior-mode/shots" "git push --tags origin senior-mode/shots" \
+  "git push -q origin c d"; do
+  # shellcheck disable=SC2086
+  denied 13 $argv
+done
+# Neither a ticket session nor a security session may: the verb and the branch belong to the reviewer.
+denied 12 senior-mode shots 5
+denied 12 git push origin senior-mode/shots
+denied 12 git push -q origin "$shotsha:refs/heads/senior-mode/shots"
+denied 14 senior-mode shots 7
+denied 14 git push origin senior-mode/shots
+# The quiet flag is for the shots branch only: the session's own branch keeps the plain push.
+denied 13 git push -q origin c
+
 # A publish for a sha that is not the tip of the session's branch is denied.
 other=$(git rev-parse main)
 denied 12 senior-mode publish "$other"

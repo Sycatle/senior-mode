@@ -119,8 +119,17 @@ ratchet_bundle_command() { # root
   printf '%s\n' "$cmd"
 }
 
+# Whether the `.next` of the tree $1 is newer than every tracked or unignored file of it (the build check of `check` just made it).
+ratchet_next_fresh() {
+  local m newer
+  m=$(ls -t "$1"/.next/app-build-manifest.json "$1"/.next/build-manifest.json 2>/dev/null | tail -n1)
+  [ -n "$m" ] || return 1
+  newer=$(cd "$1" && git ls-files -z -co --exclude-standard | find -files0-from - -maxdepth 0 -newer "$m" -print -quit 2>/dev/null)
+  [ -z "$newer" ]
+}
+
 # The JavaScript of each route of the tree $1 as JSON {"<route>": {"size": gzip bytes, "top": "<largest module>" or null}}.
-# `next-build` runs the build (`commands.build`) and reads the manifests of `.next`: the files of each page of the app router, or of
+# `next-build` runs the build (`commands.build`) unless `.next` is fresh, and reads the manifests of `.next`: the files of each page of the app router, or of
 # each page of the pages router with those of `_app`, gzipped at level 9 without a file name. Any other command prints a size-limit JSON report. Fails,
 # with the reason on stdout, when there is no route to read.
 # shellcheck disable=SC2016 # a jq program, not shell
@@ -130,8 +139,10 @@ ratchet_bundle() {
   cmd=$(ratchet_bundle_command "$root")
   [ -n "$cmd" ] || { echo "no bundle command: set performance.bundle.command (next-build, or a command that prints a size-limit JSON report)"; return 1; }
   if [ "$cmd" = next-build ]; then
-    build=$(config_get commands.build 2>/dev/null) || build="npx --no-install next build"
-    (cd "$root" && bash -c "$build" </dev/null) >/dev/null 2>&1 || { echo "the build failed: $build"; return 1; }
+    if ! ratchet_next_fresh "$root"; then
+      build=$(config_get commands.build 2>/dev/null) || build="npx --no-install next build"
+      (cd "$root" && bash -c "$build" </dev/null) >/dev/null 2>&1 || { echo "the build failed: $build"; return 1; }
+    fi
     for m in app-build-manifest build-manifest; do
       [ -f "$root/.next/$m.json" ] || continue
       rows+=$(jq -r --arg m "$m" '

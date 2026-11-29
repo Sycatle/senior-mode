@@ -342,7 +342,7 @@ export NX=$nx
 mkdir -p "$web/.claude" "$web/src"
 printf '.next/\n' >"$web/.gitignore"
 # shellcheck disable=SC2016 # the build script expands NX when it runs
-echo 'rm -rf .next && cp -r "$NX" .next' >"$web/build.sh"
+echo 'echo build >>"$NX.builds"; rm -rf .next && cp -r "$NX" .next' >"$web/build.sh"
 echo 'export const a = 1' >"$web/src/a.ts"
 web_config='{"audit":false,"preset":"node","framework":"next","commands":{"build":"bash build.sh"},"checks":[{"name":"lint","run":"true"}]}'
 wconfig() { printf '%s\n' "$1" >"$repo/.claude/senior-mode.json"; }
@@ -457,6 +457,24 @@ web_build "/:23000" "/blog:30000"
 runu || fail "update-baseline fails on a bigger route: $(cat "$work/out")"
 [ "$(jq '.bundle["/"]' "$repo/.claude/ratchet-baseline.json")" = "$b_root" ] || fail "update-baseline raised an entry: $(cat "$repo/.claude/ratchet-baseline.json")"
 
+# A `.next` newer than every file of the tree (the build check of `check` just made it) is read as it is: one build per check.
+# A file changed after it, or no `.next`, builds again.
+wbranch
+web_build "/:20000" "/blog:30000"
+run || fail "the bundle check fails before the fresh-build case: $(cat "$work/out")"
+builds() { wc -l <"$nx.builds" 2>/dev/null || echo 0; }
+b0=$(builds)
+run || fail "the bundle check fails on a fresh .next: $(cat "$work/out")"
+[ "$(builds)" = "$b0" ] || fail "a fresh .next was built again: $((b0)) -> $(builds) builds"
+sleep 1
+echo "export const fresh = 1" >>"$repo/src/a.ts"
+run || fail "the bundle check fails after a change: $(cat "$work/out")"
+[ "$(builds)" = $((b0 + 1)) ] || fail "a .next older than a changed file was not built again: $b0 -> $(builds) builds"
+rm -rf "$repo/.next"
+run || fail "the bundle check fails with no .next: $(cat "$work/out")"
+[ "$(builds)" = $((b0 + 2)) ] || fail "a missing .next was not built: $b0 -> $(builds) builds"
+git_ checkout -q -- .
+
 # A new route is never rejected, and is recorded on update.
 wbranch
 web_build "/:20000" "/blog:30000" "/pricing:90000"
@@ -508,6 +526,7 @@ rm -f "$repo/.claude/ratchet-baseline.json"
 chunk pi 7000
 jq -nc '{pages: {"/_app": ["static/chunks/main.js"], "/_error": ["static/chunks/main.js"], "/": ["static/chunks/pi.js"]}}' >"$nx/build-manifest.json"
 rm -f "$nx/app-build-manifest.json"
+rm -rf "$repo/.next" # another build output for the same tree: the fresh .next of the first --init would be read as it is
 runr --init || fail "ratchet --init with a pages router build fails: $(cat "$work/out")"
 jq -e --argjson r "$(($(gz "$work/chunks/main-2000.js") + $(gz "$work/chunks/pi-7000.js")))" '.bundle == {"/": $r}' "$repo/.claude/ratchet-baseline.json" >/dev/null || fail "the pages router bundle is not frozen: $(cat "$repo/.claude/ratchet-baseline.json")"
 

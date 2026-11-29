@@ -51,7 +51,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `context.sh`: `context` (the session briefing: selection, ranking and budget of specs, ADRs and notes).
 - `checkpoint.sh`: `checkpoint` (the `senior-mode:checkpoint` block of the ticket's draft pull request; read back by `context` and by the plan guard of `run`).
 - `repomap.sh`: the repo map of the briefing (symbols and signatures of the ticket's Paths, ctags or regex, index cached by tree sha).
-- `retro-learn.sh`: failure causes and improvement tickets of `retro`.
+- `retro-learn.sh`: failure causes, improvement tickets and the adaptive routing proposal (`retro_route`, pure `routing_decide`) of `retro`.
 - `retro-notes.sh`: notes to merge or delete and agent memory drafts, the facts of the `retro` knowledge pull request.
 - `retro-proof.sh`: the run proof of `retro` (merge gate audit, metrics of the period) and `serve`'s hourly snapshot (`snapshots.jsonl`).
 - `skeleton.sh`: red test skeletons of `start` and their `ready` check.

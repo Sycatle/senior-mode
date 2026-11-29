@@ -355,7 +355,7 @@ serve_readonly_changed() {
 serve_daemon_rebase() {
   local t=$1 pr=$2 ref=$3 new=$4 wt=$5 ro=$6 files prot old sha pull title body newpr
   echo "#$t: $RUN_BASE changed $(paste -sd, - <<<"$ro"), which a session cannot write; serve rebases pull request #$pr itself"
-  if ! git -C "$wt" -c core.hooksPath=/dev/null rebase -q "$RUN_BASE" >"$SERVE_DIR/$t.rebase" 2>&1; then
+  if ! git -C "$wt" -c core.hooksPath=/dev/null rebase -q "$RUN_BASE" >"$SERVE_DIR/$t.rebase" 2>&1; then # state-ok: the rebase's own output, kept as it comes
     files=$(git -C "$wt" diff --name-only --diff-filter=U)
     if [ -z "$files" ]; then
       git -C "$wt" rebase --abort 2>/dev/null || true

@@ -110,6 +110,95 @@ run_usage_line() {
     "$USAGE_JQ" "$3" "$RUN_USAGE"
 }
 
+# The usage window of the subscription (#748, spec 327 section 6), from the rate_limit_event lines of the stream a session
+# prints (--output-format stream-json). The event carries `utilization`, a fraction of 1 (a value above 1 is taken as
+# a percentage already), and `resetsAt` in Unix seconds, for the windows five_hour and seven_day. $at is the time the line
+# was read: the event carries none. The input is those lines, in order; a later event wins, per window.
+# shellcheck disable=SC2016 # a jq program, not shell
+USAGE_WINDOW_JQ='reduce (split("\n")[] | fromjson? | select(type == "object" and .type == "rate_limit_event")
+    | (.rate_limit_info.unifiedWindows // {}) | to_entries[] | select(.key == "five_hour" or .key == "seven_day")
+    | select(.value | type == "object" and (.utilization | type == "number"))) as $w ({};
+  .[$w.key] = {window: $w.key, used_percent: ((if $w.value.utilization <= 1 then $w.value.utilization * 100 else $w.value.utilization end)
+    | if . > 100 then 100 elif . < 0 then 0 else . end | . * 100 | round / 100), resets_at: ($w.value.resetsAt // null), observed_at: $at})'
+
+# Signals older than this, with sessions running, are unknown (seconds).
+USAGE_STALE=900
+
+# The file of the windows: usage.json in the serve dir (the run dir of a plain `run`). SENIOR_MODE_USAGE, a file of the
+# same shape, replaces it for the tests.
+usage_file() {
+  printf '%s' "${SENIOR_MODE_USAGE:-${SERVE_DIR:-$RUN_DIR}/usage.json}"
+}
+
+# Run by state_update. Merges the windows of the rate_limit_event lines $1 into usage.json: a window the lines lack keeps
+# its last value.
+run_window_merge() {
+  local file new old
+  file=$(usage_file)
+  new=$(jq -Rsc --argjson at "$(serve_now)" "$USAGE_WINDOW_JQ" <<<"$1") || return 0
+  [ "$new" != '{}' ] || return 0
+  old=$(state_json "$file" 2>/dev/null) || old='{}'
+  jq -c --argjson new "$new" '. + $new' <<<"$old" | state_write "$file"
+}
+
+# Reads the last rate_limit_events of the stream of session $1 (what it printed so far, at each poll) into usage.json, once per
+# event: the same line read at the next poll does not refresh observed_at. Nothing happens without an event.
+run_window_capture() {
+  local n=$1 file lines sig
+  declare -gA RUN_WINDOW_SIG
+  [ -n "${RUN_MODEL[$n]:-}" ] || return 0
+  file=$RUN_DIR/$n-${RUN_MODEL[$n]}.json
+  [ -s "$file" ] || return 0
+  lines=$(grep -a -E '"type" ?: ?"rate_limit_event"' "$file" 2>/dev/null | tail -n 50) || lines=""
+  [ -n "$lines" ] || return 0
+  sig=$(cksum <<<"$lines")
+  [ "${RUN_WINDOW_SIG[$n]:-}" != "$sig" ] || return 0
+  RUN_WINDOW_SIG[$n]=$sig
+  state_update run_window_merge "$lines"
+}
+
+# A session that ended: its windows are read, then its output file, a stream, is cut down to the result line, the file that
+# the other readers (serve_limit, the logs of a failure) knew when the session printed one JSON object. A stream with no
+# result line is kept whole.
+run_session_result() {
+  local n=$1 file last
+  run_window_capture "$n"
+  [ -n "${RUN_MODEL[$n]:-}" ] || return 0
+  file=$RUN_DIR/$n-${RUN_MODEL[$n]}.json
+  [ -s "$file" ] && [ "$(grep -c '' "$file")" -gt 1 ] || return 0
+  last=$(grep -a -E '"type" ?: ?"result"' "$file" 2>/dev/null | jq -Rc 'fromjson? | select(type == "object" and .type == "result")' 2>/dev/null | tail -n 1) || last=""
+  [ -z "$last" ] || printf '%s\n' "$last" | state_write "$file"
+}
+
+# The windows the daemon decides on, in $USAGE_WINDOWS (JSON, keyed by window); status 1 when none is known. $1 is 1 when
+# sessions run: then a window observed more than USAGE_STALE seconds ago is unknown (the value only moves when a session
+# calls the API), dropped, and said once until a newer signal comes. Not in a subshell: it sets variables.
+usage_windows() {
+  local file now stale
+  USAGE_WINDOWS='{}'
+  file=$(usage_file)
+  [ -f "$file" ] || return 1
+  if [ -n "${SENIOR_MODE_USAGE:-}" ]; then
+    jq -e 'type == "object"' "$file" >/dev/null 2>&1 || return 1
+    USAGE_WINDOWS=$(cat "$file")
+  else
+    USAGE_WINDOWS=$(state_json "$file") || { USAGE_WINDOWS='{}'; return 1; }
+  fi
+  now=$(serve_now)
+  if [ "${1:-0}" = 1 ]; then
+    stale=$(jq -r --argjson now "$now" --argjson max "$USAGE_STALE" '[to_entries[] | select((.value.observed_at | type) == "number" and $now - .value.observed_at > $max) | .value.observed_at] | max // empty' <<<"$USAGE_WINDOWS")
+    if [ -n "$stale" ]; then
+      if [ "${USAGE_STALE_LOGGED:-}" != "$stale" ]; then
+        echo "usage: the signal observed $(((now - stale) / 60)) minutes ago is too old while sessions run; unknown, ignored" >&2
+        USAGE_STALE_LOGGED=$stale
+      fi
+      USAGE_WINDOWS=$(jq -c --argjson now "$now" --argjson max "$USAGE_STALE" 'with_entries(select((.value.observed_at | type) != "number" or $now - .value.observed_at <= $max))' <<<"$USAGE_WINDOWS")
+    fi
+  fi
+  USAGE_WINDOWS=$(jq -c 'with_entries(select(.key == "five_hour" or .key == "seven_day") | select((.value.used_percent | type) == "number"))' <<<"$USAGE_WINDOWS") || return 1
+  [ "$USAGE_WINDOWS" != '{}' ]
+}
+
 # Starts the tmux session senior-mode-run, and with it the tmux server, outside the process group of the caller and of
 # any session (#682): a server that a session's window started would be among the processes that session leaves behind.
 # The session holds one window, `keeper`, that does nothing, so that the server outlives the windows of the tickets.
@@ -137,7 +226,7 @@ run_tmux_start() {
 # leave <n>.exit, and run would wait for the whole timeout.
 # shellcheck disable=SC2016 # lines of the script, expanded when it runs
 run_launch() {
-  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir
+  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json
   local -a SESSION_FLAGS
   rm -f "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.pgid"
   RUN_MODEL[$n]=$model
@@ -147,14 +236,16 @@ run_launch() {
   # A framing session (#585) is an architect's at medium effort.
   [ "${RUN_ROLE[$n]:-}" != framer ] || [ "$(config_get agent.command)" != claude ] || SESSION_FLAGS+=(--effort medium)
   run_trust "$dir"
+  # claude prints a stream, whose rate_limit_event lines are the usage window (#748): run_session_result cuts the file down to the result.
+  [ "$(config_get agent.command)" != claude ] || fmt='stream-json --verbose'
   {
     echo '#!/usr/bin/env bash'
     # Its process group, for run_timeout to kill the session with everything it started.
     printf 'ps -o pgid= -p $$ | tr -d " " >%q.tmp && mv %q.tmp %q\n' "$RUN_DIR/$n.pgid" "$RUN_DIR/$n.pgid" "$RUN_DIR/$n.pgid"
     printf 'cd %q || exit 1\n' "$dir"
     # Through `slot` (#153): a slot of its own, among the ${parallel:-autonomy.parallel} of the run.
-    printf 'SENIOR_MODE_RUN=1 %sSENIOR_MODE_RUN_OUTCOME=%q SENIOR_MODE_RUN_PLAN=%q SENIOR_MODE_SLOTS=%q %q slot -- %q -p --model %q --permission-mode bypassPermissions --output-format json' \
-      "${RUN_ROLE[$n]:+SENIOR_MODE_ROLE=${RUN_ROLE[$n]} }" "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.plan" "${parallel:-$(config_get autonomy.parallel)}" "$SELF" "$RUN_CLAUDE" "$model"
+    printf 'SENIOR_MODE_RUN=1 %sSENIOR_MODE_RUN_OUTCOME=%q SENIOR_MODE_RUN_PLAN=%q SENIOR_MODE_SLOTS=%q %q slot -- %q -p --model %q --permission-mode bypassPermissions --output-format %s' \
+      "${RUN_ROLE[$n]:+SENIOR_MODE_ROLE=${RUN_ROLE[$n]} }" "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.plan" "${parallel:-$(config_get autonomy.parallel)}" "$SELF" "$RUN_CLAUDE" "$model" "$fmt"
     [ ${#SESSION_FLAGS[@]} -eq 0 ] || printf ' %q' "${SESSION_FLAGS[@]}"
     printf ' "$(cat %q)" >%q 2>%q\n' "$RUN_DIR/$n.prompt" "$RUN_DIR/$n-$model.json" "$RUN_DIR/$n-$model.log"
     echo 'rc=$?'
@@ -1247,6 +1338,7 @@ run_reap() {
   local n still=()
   for n in "${running[@]}"; do
     if [ -f "$RUN_DIR/$n.exit" ]; then
+      run_session_result "$n"
       fault_point after-exit-read
       if [ -n "${RUN_ON_EXIT:-}" ] && "$RUN_ON_EXIT" "$n"; then continue; fi
       "${RUN_FINISH:-run_finish}" "$n" && continue
@@ -1263,6 +1355,7 @@ run_reap() {
       run_vanished "$n"
       continue
     fi
+    run_window_capture "$n"
     still+=("$n")
   done
   running=("${still[@]}")

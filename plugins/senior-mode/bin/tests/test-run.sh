@@ -631,7 +631,8 @@ session 110-sonnet delivered pr
 echo "$green" >"$FIX/status-110"
 echo hang >"$FIX/docs"
 SECONDS=0
-SENIOR_MODE_TIMEOUT_UNIT=2 run || fail "R: run failed: $(cat "$work/out")"
+# The ticket's session shares the timeout and must end within it: 5 s, not 2, or a slow machine times it out (#911).
+SENIOR_MODE_TIMEOUT_UNIT=5 run || fail "R: run failed: $(cat "$work/out")"
 [ "$SECONDS" -lt 30 ] || fail "R: run hung on the docs session ($SECONDS s)"
 grep -qx 'pr merge 210 --rebase --match-head-commit sha110 -R acme/app' "$GH_LOG" || fail "R: #110 not merged: $(cat "$GH_LOG")"
 read -r -a pids <"$FIX/pids-docs"
@@ -669,15 +670,17 @@ SENIOR_MODE_TIMEOUT_UNIT=30 run || fail "R: run failed on a docs script that die
 jq -e '.session == "docs" and .outcome == "failed" and (.reason | test("ended without leaving its exit code"))' \
   "$(run_dir)/docs-outcome.json" >/dev/null || fail "R: the dead docs script is not recorded: $(cat "$(run_dir)/docs-outcome.json")"
 grep -q 'timed out' "$work/out" && fail "R: a dead docs script is reported as a timeout: $(cat "$work/out")"
-# The poll never overshoots the timeout: with a 60 s poll and a 2 s timeout the docs session is killed long before
+# The poll never overshoots the timeout: with a 60 s poll and a 5 s timeout the docs session is killed long before
 # the poll comes round (a loaded machine delays it by seconds, never by the poll).
 echo hang >"$FIX/docs"
+rm -f "$FIX/docs-start"
 board 114 '[]'
 session 114-sonnet delivered pr
 echo "$green" >"$FIX/status-114"
-SENIOR_MODE_POLL=60 SENIOR_MODE_TIMEOUT_UNIT=2 run || fail "R: run failed: $(cat "$work/out")"
-docs_took=$(($(date +%s) - $(cat "$FIX/docs-start")))
-[ "$docs_took" -lt 30 ] || fail "R: the docs session outlived its 2 s timeout by the poll interval ($docs_took s)"
+SENIOR_MODE_POLL=60 SENIOR_MODE_TIMEOUT_UNIT=5 run || fail "R: run failed: $(cat "$work/out")"
+[ -f "$FIX/docs-start" ] || fail "R: no docs session ran after #114: $(cat "$work/out")"
+docs_took=$(($(date +%s) - $(cat "$FIX/docs-start" 2>/dev/null || date +%s)))
+[ "$docs_took" -lt 30 ] || fail "R: the docs session outlived its 5 s timeout by the poll interval ($docs_took s)"
 read -r -a pids <"$FIX/pids-docs"
 for pid in "${pids[@]}"; do kill -9 "$pid" 2>/dev/null; done
 rm -f "$FIX/docs"
@@ -1094,12 +1097,12 @@ grep -q 'Failed.*#150.*ended without leaving its exit code' "$work/out" || fail 
 grep -q 'timed out' "$work/out" && fail "T: a dead session is reported as a timeout: $(cat "$work/out")"
 jq -e '.outcome == "failed" and .escalated == false and (.reason | test("ended without leaving its exit code"))' \
   "$repo/.git/senior-mode/runs/"*"/150.json" >/dev/null || fail "T: #150 not recorded as a dead session"
-# The poll never sleeps past the timeout: with a 60 s poll and a 2 s timeout the session is stopped long before
-# the poll comes round.
+# The poll never sleeps past the timeout: with a 60 s poll and a 5 s timeout the session is stopped long before
+# the poll comes round (5 s, not 2: the session must have written its pids by then, #911).
 config '{"sessionTimeout": 1}'
 board 152 '[]'
 session 152-sonnet "" "" hang
-SENIOR_MODE_POLL=60 SENIOR_MODE_TIMEOUT_UNIT=2 run || fail "T: run failed: $(cat "$work/out")"
+SENIOR_MODE_POLL=60 SENIOR_MODE_TIMEOUT_UNIT=5 run || fail "T: run failed: $(cat "$work/out")"
 grep -q 'Failed.*#152.*timed out after 1 minute' "$work/out" || fail "T: report misses the timeout of #152: $(cat "$work/out")"
 read -r -a pids <"$FIX/pids-152"
 for pid in "${pids[@]}"; do kill -9 "$pid" 2>/dev/null; done

@@ -52,6 +52,9 @@ for i in 0 1 2; do
 done
 [ "$(git -C "$repo" ls-tree --name-only "$tip" | grep -c '^f6[123].txt$')" = 3 ] || fail "T: the tip does not hold the three pull requests"
 [ "$(sig_runs 'f61.txt+f62.txt+f63.txt')" = 1 ] || fail "T: check did not run exactly once on the tip: $(cat "$runs") $(cat "$state/train.check.log" 2>&1)"
+# The hourly snapshot (#423) reports the train of the poll: its id and its entries.
+tail -n 1 "$state/snapshots.jsonl" 2>/dev/null | jq -e --arg id "$(train .id)" '.train.id == $id and .train.entries == 3 and .train.evicted == 0 and (.train.phase | type) == "string"' >/dev/null ||
+  fail "T: the snapshot does not report the train: $(tail -n 1 "$state/snapshots.jsonl" 2>&1)"
 [ "$(train .phase)" = merging ] || fail "T: a green tip is not in the merging phase: $(cat "$state/train" 2>&1)"
 [ "$(train .check.state)" = success ] || fail "T: the result of the check is not kept: $(cat "$state/train" 2>&1)"
 [ -z "$(find "$XDG_DATA_HOME/senior-mode/worktrees" -name 'train*' 2>/dev/null)" ] || fail "T: the train's worktree is left"

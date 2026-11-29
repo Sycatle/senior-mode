@@ -245,12 +245,14 @@ jq -e 'has("leases") and has("mainCi") and has("drift")' "$snaps" >/dev/null || 
 [ "$(cat "$state/snapshot-at")" = 1800000000 ] || fail "AF: the time of the snapshot is not kept: $(cat "$state/snapshot-at" 2>&1)"
 SENIOR_MODE_NOW=1800001800 once || fail "AF: serve failed: $(cat "$work/out")"
 [ "$(awk 'END { print NR }' "$snaps")" = 1 ] || fail "AF: a second snapshot within the hour: $(cat "$snaps")"
+# A train left from a run with the merge queue on is dropped while the queue is off (#737): the snapshot reports none. The
+# snapshot of a real train is in test-serve-train.sh (T).
 echo '{"id": "t1", "phase": "checking", "entries": [{"pr": 1}, {"pr": 2}], "evicted": [{"pr": 3}]}' >"$state/train"
 echo 'reserve 72%' >"$state/band"
 printf '%s\nthe breaker tripped\n' "$((1800003600 + 99999))" >"$state/paused"
 SENIOR_MODE_NOW=1800003600 once || fail "AF: serve failed: $(cat "$work/out")"
 [ "$(awk 'END { print NR }' "$snaps")" = 2 ] || fail "AF: no snapshot an hour later: $(cat "$snaps")"
-tail -n 1 "$snaps" | jq -e '.at == 1800003600 and .train == {id: "t1", phase: "checking", entries: 2, evicted: 1} and .band == "reserve 72%" and .held == "paused"' >/dev/null ||
+tail -n 1 "$snaps" | jq -e '.at == 1800003600 and .train == null and .band == "reserve 72%" and .held == "paused"' >/dev/null ||
   fail "AF: train, band or hold not in the snapshot: $(tail -n 1 "$snaps")"
 
 # PK: serve installs like start does (#554, spec 325 section 8.1): the base probe runs the install plan, the root's command and

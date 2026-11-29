@@ -628,7 +628,12 @@ command, not a model, applies these bounds:
 - **Collisions:** tickets whose board field Paths overlap never run at the same time, and a ticket
   with no Paths runs alone: nothing else starts while it runs. Two Paths overlap when a glob of one
   matches a path prefix of the other (`src/a/**` and `src/a/x.ts`), or is the same glob; a ticket
-  that has to wait lets the next one start, in `pick` order. The check needs the field: a config
+  that has to wait lets the next one start, in `pick` order, with one reservation (head of line): within a poll, a ticket
+  whose Paths collide with an earlier ticket of the order that waited only for a collision does not start before it, so a
+  ticket that waits on a running one is not starved by the ones behind it; a ticket passed over for any other reason (no
+  slot, a ceiling, the slot kept for gardening) reserves nothing. A **blocked-by cycle** (two or more open tickets that wait on
+  one another) cannot be scheduled: `serve` gives each of its tickets `needs-human` once, with the comment "blocked-by cycle:
+  #a #b", and goes on with the others; the cycles said are kept in `cycles` under the serve directory. The check needs the field: a config
   from before it existed (no `Paths` in `project.fields`) runs tickets in parallel as before, until
   `senior-mode setup github` is rerun.
 - **Batches:** `senior-mode pick` groups Ready S tickets whose Paths overlap, at most 3 per batch

@@ -17,7 +17,7 @@ serve_int() {
 # ceiling, starts the Ready tickets in `pick` order while there is a free slot. A hold (breaker, usage limit)
 # stops every launch, reviewers and integrator sessions included; a merge needs no session and goes on.
 serve_poll() {
-  local now reason data prs n size title batch begins capped ticket_wait="" started_before diag cause why reserved garden="" garden_said=false waiting
+  local now reason data prs n size title batch begins capped ticket_wait="" started_before diag cause why reserved garden="" garden_said=false waiting passed=""
   local -a queue=()
   now=$(serve_now)
   RUN_STOP=""
@@ -61,6 +61,7 @@ serve_poll() {
     return 0
   fi
   serve_queued
+  serve_cycles "$data"
   if prs=$(gh_retry api "repos/$RUN_SLUG/pulls?state=open&per_page=100"); then
     prs=$(serve_superseded "$prs")
     SERVE_PRS=$prs
@@ -106,8 +107,14 @@ serve_poll() {
       garden_said=true
       continue
     fi
-    # Its Paths overlap nothing running, here or leased by another worker, and a ticket with no Paths runs alone (#152).
-    [ -n "$(pick_free "$data" "$(run_busy) $(serve_leased)" "$(run_entry "$n")")" ] || continue
+    # Head-of-line reservation (#727): a ticket whose Paths collide with an earlier one that waited only for a collision does not
+    # start before it. Its Paths overlap nothing running, here or leased by another worker, and a ticket with no Paths runs
+    # alone (#152).
+    [ -z "$passed" ] || [ -n "$(pick_free "$data" "$passed" "$(run_entry "$n")")" ] || continue
+    if [ -z "$(pick_free "$data" "$(run_busy) $(serve_leased)" "$(run_entry "$n")")" ]; then
+      passed+=" $(run_members "$n")"
+      continue
+    fi
     # A ticket begins with its first session: not a transient resume, nor an M ticket's implementer after its tests.
     begins=true
     if [ -s "$SERVE_DIR/$n.model" ] || { [ "${SERVE_SIZE[$n]}" = M ] && [ -f "$SERVE_COMMON/senior-mode/runs/$n/red-tests" ]; }; then
@@ -151,6 +158,36 @@ serve_poll() {
   serve_frame "$data" "$waiting"
   serve_report
   serve_breaker
+}
+
+# A blocked-by cycle (#727, spec 327 section 2) is not schedulable: each of its tickets gets needs-human with a comment naming the
+# tickets, once. $SERVE_DIR/cycles keeps the cycles said (one line of numbers each) while they last; one whose labels failed is
+# tried again at the next poll. $1 is the board.
+serve_cycles() {
+  local f=$SERVE_DIR/cycles c n ids keep="" ok
+  while IFS= read -r c; do
+    [ -n "$c" ] || continue
+    if grep -qxF "$c" "$f" 2>/dev/null; then
+      keep+="$c"$'\n'
+      continue
+    fi
+    ids=$(printf '#%s ' $c)
+    ids=${ids% }
+    ok=true
+    for n in $c; do
+      if gh_retry api "repos/$RUN_SLUG/issues/$n/labels" -f 'labels[]=needs-human' >/dev/null </dev/null; then
+        gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="senior-mode: blocked-by cycle: $ids. These tickets wait on one another, so none can start; serve leaves them alone. Remove the blocked-by link that closes the cycle, then remove needs-human." \
+          >/dev/null </dev/null || echo "#$n: could not comment on the ticket" >&2
+      else
+        echo "#$n: could not label the ticket needs-human" >&2
+        ok=false
+      fi
+    done
+    echo "serve: blocked-by cycle: $ids; needs-human"
+    [ "$ok" = false ] || keep+="$c"$'\n'
+  done < <(jq -r "$CYCLES_DEF"'cycles[] | map(tostring) | join(" ")' <<<"$1" 2>/dev/null)
+  [ -n "$keep" ] || [ -e "$f" ] || return 0
+  printf '%s' "$keep" | state_write "$f"
 }
 
 # Waits for the running sessions, reading them as they end. Once serve has been told to stop (SERVE_TERM) it

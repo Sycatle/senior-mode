@@ -1376,10 +1376,40 @@ SCHED_DEF='def wt: if .size == "S" then 1 elif .size == "M" then 3 elif .size ==
       ($w0 | until(. as $c | step($c) == $c; . as $c | step($c))) as $cp
     | {cp: $cp, adj: $adj,
        max: ([$all[] | select(nm(.) != null) | {m: nm(.), cp: $cp[.]}] | group_by(.m) | map({key: .[0].m, value: (map(.cp) | max)}) | from_entries)};
-  def reach($adj; $s): {seen: {}, front: [$s]}
+  def reachset($adj; $s): {seen: {}, front: [$s]}
     | until(.front | length == 0; .seen as $seen | ([.front[] | ($adj[.] // [])[]] | unique | map(select($seen[.] | not))) as $new
       | {seen: ($seen + ($new | map({key: ., value: true}) | from_entries)), front: $new})
-    | .seen | length;'
+    | .seen | keys;
+  def reach($adj; $s): reachset($adj; $s) | length;'
+
+# The blocked-by cycles of a board_data result (#727, spec 327 §2): the strongly connected components of two or more open tickets of
+# the board, each as its sorted numbers; two tickets are in one when each reaches the other through open blockers.
+# shellcheck disable=SC2016 # a jq program, not shell
+CYCLES_DEF=$SCHED_DEF'def cycles: [.items[] | select(.open)] as $its
+  | ($its | map({key: (.number | tostring), value: true}) | from_entries) as $on
+  | [$its[] | (.number | tostring) as $t | .blockers[] | {from: tostring, to: $t}] | unique as $edges
+  | ($edges | group_by(.from) | map({key: .[0].from, value: map(.to)}) | from_entries) as $adj
+  | ($adj | keys) as $nodes
+  | ($nodes | map({key: ., value: reachset($adj; .)}) | from_entries) as $r
+  | [$nodes[] | . as $v | [$v] + [$r[$v][] | select(. != $v and (($r[.] // []) | index($v) != null))]
+    | unique | map(select($on[.])) | map(tonumber) | sort]
+  | map(select(length >= 2)) | unique;'
+
+# The critical path of the nearest milestone (#727, spec 327 §2): the milestone with the earliest due date (then the lowest
+# number) among those with an open ticket in the graph, and from the ticket with its largest `cp` the chain of tickets that
+# block one another by largest `cp` (ties: the lower number). `points` is the `cp` of the first, `split` the tickets of size L on
+# the path. null when no open ticket has a milestone.
+# shellcheck disable=SC2016 # a jq program, not shell
+CRITICAL_PATH_DEF=$SCHED_DEF'def critical_path: sched as $g
+  | [.items[] | select(.open and .milestone != null and $g.cp[.number | tostring] != null)] as $its
+  | if ($its | length) == 0 then null else
+    ($its | sort_by([(.due // "9999"), (.mnum // 1e9), .milestone])[0].milestone) as $m
+    | ($its | map(select(.milestone == $m)) | map({key: (.number | tostring), value: .}) | from_entries) as $mt
+    | def best($ns): $ns | sort_by([($g.cp[.] * -1), tonumber]) | .[0];
+      (best($mt | keys)) as $start
+    | [$start | recurse(best([($g.adj[.] // [])[] | select($mt[.] != null)]); . != null)] as $path
+    | {milestone: $m, path: ($path | map(tonumber)), points: $g.cp[$start], split: [$path[] | select($mt[.].size == "L") | tonumber]}
+    end;'
 
 # The tickets `run` and `next` take (spec 0001 §7): Ready, open, trusted, not size L unless its spec is merged (`specMerged`, ADR 0034), not blocked (open
 # "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603), not to deliver interactively (`interactive`, #822).

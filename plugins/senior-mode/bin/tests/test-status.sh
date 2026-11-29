@@ -340,6 +340,39 @@ run pick --json || fail "pick with a cycle exited non-zero: $(cat "$work/err")"
 [ "$(json 'map(.number)')" = "[123,122]" ] || fail "pick with a cycle: $(cat "$work/out")"
 [ "$(json '.[0] | [.cp, .unblocks]')" = "[2,1]" ] || fail "a cycle member counts in cp or unblocks: $(json 'map({number, cp, unblocks})')"
 run pick || fail "plain pick with a cycle failed"
+
+# The critical path of the nearest milestone (#727): the chain of open tickets with the largest cp, its points, and a size L on it is
+# flagged. m1 is due first, whatever m2's chain (#140 L -> #141 L, 16 points); #133 is a shorter chain of m1.
+ord < <(
+  item 130 Ready "P2 later" M null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 131 Backlog "P2 later" L null '[]' "$(blocked_by 130)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 132 Backlog "P2 later" S null '[]' "$(blocked_by 131)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 133 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 134 Backlog "P2 later" S null '[]' "$(blocked_by 133)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 135 Done "P2 later" S null '[]' '[]' CLOSED | inms m1 '"2027-01-01T00:00:00Z"'
+  item 140 Ready "P2 later" L null '[]' '[]' | inms m2 '"2027-06-01T00:00:00Z"'
+  item 141 Backlog "P2 later" L null '[]' "$(blocked_by 140)" | inms m2 '"2027-06-01T00:00:00Z"'
+)
+run status --json --since 7d || fail "status --json with a critical path failed: $(cat "$work/err")"
+[ "$(json '.criticalPath')" = '{"milestone":"m1","path":[130,131,132],"points":12,"split":[131]}' ] || fail "critical path: $(json '.criticalPath')"
+run status --since 7d || fail "status with a critical path failed: $(cat "$work/err")"
+grep -qx 'Critical path (m1): #130 → #131 → #132, 12 points' "$work/out" || fail "critical path line: $(grep -i critical "$work/out")"
+grep -qx '  #131 is size L: split it' "$work/out" || fail "L blocker not flagged: $(grep -i split "$work/out")"
+# No L on the path: nothing to split; no milestone: no line.
+ord < <(
+  item 150 Ready "P2 later" M null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 151 Backlog "P2 later" S null '[]' "$(blocked_by 150)" | inms m1 '"2027-01-01T00:00:00Z"'
+)
+run status --json --since 7d || fail "status --json with a short path failed: $(cat "$work/err")"
+[ "$(json '.criticalPath')" = '{"milestone":"m1","path":[150,151],"points":4,"split":[]}' ] || fail "short critical path: $(json '.criticalPath')"
+run status --since 7d || fail "status with a short path failed: $(cat "$work/err")"
+grep -q 'split it' "$work/out" && fail "split it without an L on the path: $(cat "$work/out")"
+ord < <(item 160 Ready "P2 later" S null '[]' '[]')
+run status --json --since 7d || fail "status --json without a milestone failed: $(cat "$work/err")"
+[ "$(json '.criticalPath')" = null ] || fail "critical path without a milestone: $(json '.criticalPath')"
+run status --since 7d || fail "status without a milestone failed: $(cat "$work/err")"
+grep -q 'Critical path' "$work/out" && fail "critical path line without a milestone: $(cat "$work/out")"
+cp "$FIX/page-first.keep" "$FIX/page-first.json"
 cp "$FIX/page-first.keep" "$FIX/page-first.json"
 
 # Batches (#189): Ready S tickets whose Paths overlap are grouped, up to 3 (and limits.prLines / 50, an S being

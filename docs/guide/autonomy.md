@@ -280,6 +280,20 @@ The [`review`](skills.md#review) skill and the `reviewer` agent run `senior-mode
 means the `needs-human` label and a `pending` review status once the review has nothing to change. The globs are a floor: the reviewer
 still judges what they cannot see (major dependency upgrades, an L ticket, an ADR).
 
+### Protected zones and `mergeProtected`
+
+By default `run` and `serve` never merge a pull request that has a file in a protected zone: it waits for a person.
+`autonomy.mergeProtected: true` lets them merge it when `senior-mode/ci`, `senior-mode/review` and `senior-mode/security`
+are all `success` on its head. The three statuses are read for such a pull request whatever `github.requiredChecks` says,
+and the merge report names the zones and the security pass (`merged a protected zone (auth/**) on a green security pass`).
+A file under `.claude/**`, `.github/workflows/**` or `.githooks/**` (what governs the agents themselves) stays human-only
+with the key on: the pull request waits, and the report says it touches a human-only file.
+
+The key is for `github.protection: local` ([ADR 0032](../adr/0032-local-protection-on-github-free.md)) or a ruleset without the code owner
+review: where the ruleset still requires one, GitHub keeps refusing the merge. A reviewer that sets `pending` and
+`needs-human` on a protected pull request (above) keeps it with a person too: the key lifts the bound of `run` and `serve`,
+not that verdict.
+
 ## Hooks
 
 The plugin's hooks apply to the main session and to every agent.
@@ -700,7 +714,8 @@ command, not a model, applies these bounds:
   `senior-mode/review` and `senior-mode/security` are all `success` on its head, it has no `needs-human` label, the
   server enforces protection (`github.protection` is `ruleset`) or senior-mode does (`local`, see
   [below](#audit-of-direct-pushes)), and none of its files matches a
-  protected zone of the default branch: `run` checks that itself, it does not rely on the reviewer.
+  protected zone of the default branch: `run` checks that itself, it does not rely on the reviewer
+  (`autonomy.mergeProtected` lifts that, [below](#protected-zones-and-mergeprotected)).
   The merge names the head it checked (`--match-head-commit`), so a later push is refused.
   Everything else waits for a human, and the report says why. The ticket session itself never
   merges: the Bash guard denies it any merge. When the pull request merges but the ticket's Status

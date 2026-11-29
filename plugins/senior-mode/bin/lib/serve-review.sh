@@ -25,12 +25,12 @@ It is labelled needs-human: a person decides what happens next." >/dev/null || e
 }
 
 # Whether a run_blocker reason $1 is one no poll will lift: merging off, an external pull request, no server protection,
-# a protected zone, a pull request that is not ready (a ticket without its commit, a diff over its size budget: needs-human
+# a protected zone or a human-only file, a pull request that is not ready (a ticket without its commit, a diff over its size budget: needs-human
 # with the numbers, #297, #303) or that departs from the project's workflow.
 # A status not green yet, a mergeable state or an unreadable answer is transient: the next poll looks again.
 serve_permanent() {
   case $1 in
-    "merging is off"* | "it is external"* | "the server enforces no branch protection"* | "it touches a protected zone"* | "the protected zones could not be read"* | "not ready: "* | "it does not follow the project's workflow"*) ;;
+    "merging is off"* | "it is external"* | "the server enforces no branch protection"* | "it touches a protected zone"* | "it touches a human-only file"* | "the protected zones could not be read"* | "not ready: "* | "it does not follow the project's workflow"*) ;;
     *) return 1 ;;
   esac
 }

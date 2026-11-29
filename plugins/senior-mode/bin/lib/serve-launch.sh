@@ -121,7 +121,7 @@ serve_sandbox_gate() {
 # says once per poll.
 serve_can_launch() {
   [ -z "${1:-}" ] || ! serve_env_held "$1" || return 1
-  [ "$SERVE_TERM" = false ] && [ -z "$SERVE_HELD" ] && [ ${#running[@]} -lt "$SERVE_PARALLEL" ] && [ "$RUN_FAILS" -lt "$RUN_MAXFAIL" ] || return 1
+  [ "$SERVE_TERM" = false ] && [ -z "$SERVE_HELD" ] && [ ${#running[@]} -lt "$(serve_band_cap "${1:-}")" ] && [ "$RUN_FAILS" -lt "$RUN_MAXFAIL" ] || return 1
   if [ -z "$SERVE_GUARDS" ]; then
     if (run_guards "$SERVE_COMMON"); then
       SERVE_GUARDS=ok

@@ -182,7 +182,8 @@ serve_digest_at() {
     waiting: [.waiting[] | {kind, number, title, why}],
     tokens: ($u.total | {input, output, cacheRead, cacheWrite: (.cacheWrite5m + .cacheWrite1h), usd, unpriced}),
     board: {inProgress: (.inProgress | length), wip: .wip.limit, inReview: (.inReview | length), blocked: (.blocked | length),
-      drift: [.drift[] | {number, title, why}]}}' <<<"$st") || {
+      drift: [.drift[] | {number, title, why}]},
+    usage: (.usage // {band: "unknown"})}' <<<"$st") || {
     echo "serve: could not build the daily digest; trying again tomorrow" >&2
     return 0
   }
@@ -193,7 +194,8 @@ serve_digest_at() {
     "Merged pull requests: \(.merged)" + (if (.done | length) > 0 then " · done: \(l(.done))" else "" end),
     "Needs a human: \(if (.waiting | length) == 0 then "nothing" else (.waiting | map("\(.kind) #\(.number) \(.title): \(.why)") | join("; ")) end)",
     "Token cost: \(if .tokens.usd == null then "no price" else "$\(.tokens.usd * 100 | round / 100)" end) (\(.tokens.input + .tokens.output + .tokens.cacheRead + .tokens.cacheWrite) tokens)",
-    "Board: \(.board.inProgress) in progress (limit \(.board.wip)), \(.board.inReview) in review, \(.board.blocked) blocked, drift: \(l(.board.drift))"' <<<"$digest")
+    "Board: \(.board.inProgress) in progress (limit \(.board.wip)), \(.board.inReview) in review, \(.board.blocked) blocked, drift: \(l(.board.drift))",
+    (if .usage.band != "unknown" then "Usage: \(.usage.line)" else empty end)' <<<"$digest")
   curl -fsS -m 10 -X POST -H 'Content-Type: application/json' "$hook" -d "$(jq -nc --arg r "$RUN_SLUG" --arg t "$text" --argjson d "$digest" \
     '{event: "digest", repo: $r, number: null, url: null, reason: $t, digest: $d}')" >/dev/null ||
     echo "notify: the webhook did not answer (digest)" >&2

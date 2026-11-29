@@ -45,6 +45,7 @@ serve_poll() {
     SERVE_HELD="held, environment problem ($cause): $why"
     echo "serve: not launching: $SERVE_HELD"
   fi
+  serve_band
   # A hold on gh or Claude auth stops everything but the reading of the sessions that ended: no recovery, no merge, no
   # launch. Any other hold stops the launches only; the green pull requests still merge.
   if [ -s "$SERVE_DIR/held" ] && serve_held_auth; then

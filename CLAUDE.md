@@ -64,7 +64,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `serve.sh`: `serve` (loop, poll, drain, install; the loop runs each `serve_step_<NN>_<name>` of any module, in `<NN>` order). Then `serve-ends.sh`
   (how a session ended, backoffs), `serve-hold.sh` (hold, probes, breaker), `serve-launch.sh` (may a session start; the sandbox gate), `serve-bands.sh` (usage bands: target by usage window), `serve-sandbox.sh` (the `sandbox` hold's recovery step), `serve-session.sh` (roles' finish,
   report, recovery), `serve-review.sh` (pull requests In review: reviewer, fix rounds, best-of-N, needs-human), `serve-merge.sh` (merge, queue, rebase,
-  requalify, conflicts, main verification), `serve-frame.sh` (ready by rule, framing), `serve-duties.sh` (digests, deps, gardening, questions), `serve-plugin.sh` (the plugin version frozen in a snapshot per run), `serve-lease.sh` (claim and release of the ticket leases of `lease.sh`; `status.d/leases.sh` lists them).
+  requalify, conflicts, main verification), `serve-frame.sh` (ready by rule, framing), `serve-duties.sh` (digests, deps, gardening, questions), `serve-plugin.sh` (the plugin version frozen in a snapshot per run, the health-checked switch to a newer one), `serve-lease.sh` (claim and release of the ticket leases of `lease.sh`; `status.d/leases.sh` lists them).
 - `serve-config.sh`: serve's config reload at each poll (`serve_step_05_config_reload`, SIGHUP, `config.running`); `status.d/serveconfig.sh` shows the drift.
 - `demo.sh`: `demo` (a throwaway repository with three toy tickets, delivered by serve; progress in `demo.json`).
 - `broker.sh`: `broker_allow` (the credential broker's decision: which gh, git push and senior-mode verbs a sandboxed session may run).

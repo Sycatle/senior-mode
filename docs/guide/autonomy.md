@@ -928,6 +928,16 @@ the copy (`exec`) and gives it to every session as `--plugin-dir` (`SENIOR_MODE_
 names the copy in use. The same installed version restarted reuses its directory; a daemon already running from a copy
 does not copy again. When the copy cannot be written (a full disk), `serve` does not start and says why.
 
+A newer plugin version does not reach a running daemon by itself: at the start of a poll `serve` compares the installed
+plugin (the directory it was started from, or the install path of `installed_plugins.json` for a plugin of the Claude Code
+cache) with the copy it runs. A different one is copied and health-checked first: every script parses (`bash -n`),
+`senior-mode --version` answers, and `check` is green on a scratch repository. When it is, `serve` launches nothing more,
+waits for the running sessions (the ones still running after `serve.grace` are killed as at a stop, and their tickets
+labelled `needs-human`), then runs again on the new copy, between two tickets; `version` names it. When it is not, the old
+copy keeps running, one `environment` alert names the cause and the version kept, and the check is tried again every hour
+(`plugin-switch` in the serve dir holds the version and the time of the next try; a retry that fails again alerts nothing).
+The same version installed again changes nothing.
+
 ### The watchdog
 
 At each poll `serve` looks at the activity of every live session: the worktree (`HEAD`, `git status`, the newest file

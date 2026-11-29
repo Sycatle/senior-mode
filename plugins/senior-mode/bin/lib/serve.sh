@@ -155,11 +155,12 @@ serve_poll() {
 
 # Waits for the running sessions, reading them as they end. Once serve has been told to stop (SERVE_TERM) it
 # retries nothing on Opus, and the sessions that outlive serve.grace seconds are killed and their tickets
-# labelled needs-human.
+# labelled needs-human. The same drain precedes the switch to a newer plugin version (SERVE_SWITCH, serve-plugin.sh).
 serve_drain() {
-  local term_at="" n
+  local term_at="" n stopped="serve was stopped"
+  [ "$SERVE_TERM" = true ] || stopped="serve was restarted on a newer plugin version"
   while [ ${#running[@]} -gt 0 ]; do
-    if [ "$SERVE_TERM" = true ]; then
+    if [ "$SERVE_TERM" = true ] || [ "${SERVE_SWITCH:-}" = true ]; then
       if [ -z "$term_at" ]; then
         term_at=$SECONDS
         RUN_ESCALATE=false
@@ -167,7 +168,7 @@ serve_drain() {
       if [ $((SECONDS - term_at)) -ge "$SERVE_GRACE" ]; then
         for n in "${running[@]}"; do
           run_kill "$n" "#$n"
-          run_halt "$n" "serve was stopped and the session was still running after serve.grace ($SERVE_GRACE seconds)" \
+          run_halt "$n" "$stopped and the session was still running after serve.grace ($SERVE_GRACE seconds)" \
             "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" "An autonomous senior-mode serve stopped this ticket's session" "The session log is"
         done
         running=()
@@ -207,7 +208,7 @@ serve_loop() {
   local RUN_WATCH=wd_watch SERVE_STALL SERVE_STARTUP_MIN
   local RUN_TOKEN RUN_SLUG RUN_BASE RUN_DIR RUN_ROOT RUN_STAMP="" RUN_CLAUDE RUN_MERGE RUN_ESCALATE RUN_MAXFAIL RUN_PROTECTION RUN_REQUIRED RUN_GLOBS RUN_ZONES_KNOWN RUN_TIMEOUT
   local RUN_FAILS=0 RUN_STOP="" RUN_ON_EXIT=serve_end RUN_ON_VANISH=serve_vanished RUN_FINISH=serve_finish RUN_PROMPT=serve_prompt RUN_PROMPT_BATCH=serve_prompt_batch RUN_LAUNCH_LOG RUN_RECONCILE=1
-  local SERVE_DIR SERVE_COMMON SERVE_TERM=false SERVE_PARALLEL SERVE_PER_HOUR SERVE_TICKETS_PER_HOUR SERVE_MIN_MEM SERVE_COOLDOWN SERVE_GRACE
+  local SERVE_DIR SERVE_COMMON SERVE_TERM=false SERVE_SWITCH=false SERVE_PARALLEL SERVE_PER_HOUR SERVE_TICKETS_PER_HOUR SERVE_MIN_MEM SERVE_COOLDOWN SERVE_GRACE
   local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
   local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT="" SERVE_LEASE_BLOCK=""
   local -A SERVE_TIMEOUT=() SERVE_STUCK=()

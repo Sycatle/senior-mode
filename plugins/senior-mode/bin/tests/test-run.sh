@@ -17,6 +17,7 @@
 # shellcheck disable=SC2016 # jq programs and stub bodies, not expanded here
 set -u
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
+cli_lib=$(dirname "$cli")/lib
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
@@ -147,7 +148,7 @@ if [[ $PWD == */senior-mode/worktrees/*/run-docs-* ]] && [ "$(cat "$FIX/docs" 2>
 fi
 n=$(sed -nE 's#.*/senior-mode/worktrees/[^/]+/([0-9]+)$#\1#p' <<<"$PWD")
 # #299: the token use the session prints, which its script appends to the ledger.
-usage='{"result": "ok", "modelUsage": {"claude-'$model'": {"inputTokens": 3, "outputTokens": 5, "cacheReadInputTokens": 11, "cacheCreationInputTokens": 7, "cacheCreationEphemeral1hInputTokens": 2}}}'
+usage='{"type": "result", "result": "ok", "modelUsage": {"claude-'$model'": {"inputTokens": 3, "outputTokens": 5, "cacheReadInputTokens": 11, "cacheCreationInputTokens": 7, "cacheCreationEphemeral1hInputTokens": 2}}}'
 [ -n "$n" ] || { echo "$usage"; exit 0; }
 echo "$n ${SENIOR_MODE_SLOT:-none} ${PORT:-none}" >>"$FIX/slot-seen"
 fx=$FIX/claude-$n-$model
@@ -188,6 +189,8 @@ elif [ "$(cat "$FIX/plan-$n")" != none ]; then cp "$FIX/plan-$n" "$SENIOR_MODE_R
 [ ! -f "$FIX/external-$n" ] || { jq -c "$(cat "$FIX/external-$n")" "$FIX/pulls-$n" >"$FIX/pulls-$n.x" && mv "$FIX/pulls-$n.x" "$FIX/pulls-$n"; }
 [ "$(sed -n 3p "$fx")" != slow ] || sleep 3
 echo "end $n" >>"$FIX/trace"
+# #748: the lines a stream-json session prints before its result ($FIX/stream-<n>: rate_limit_event lines).
+[ ! -f "$FIX/stream-$n" ] || cat "$FIX/stream-$n"
 echo "$usage"
 STUB
 cat >"$work/tmux/tmux" <<'STUB'
@@ -289,7 +292,7 @@ run || fail "A: run failed: $(cat "$work/out")"
 git -C "$wt/11" branch --show-current 2>/dev/null | grep -qx feat/11-ticket-11 || fail "A: no feat branch for #11"
 compgen -G "$work/app-[0-9]*" >/dev/null && fail "A: a ticket worktree beside the repository: $(ls "$work")"
 grep -q 'issue view 10 ' "$GH_LOG" || fail "A: the worktree was not opened by senior-mode start: $(cat "$GH_LOG")"
-grep -q 'app-10 sonnet run=1 -p --model sonnet --permission-mode bypassPermissions --output-format json' "$CLAUDE_LOG" ||
+grep -q 'app-10 sonnet run=1 -p --model sonnet --permission-mode bypassPermissions --output-format stream-json --verbose' "$CLAUDE_LOG" ||
   fail "A: claude not called as expected: $(cat "$CLAUDE_LOG")"
 grep -q 'senior-mode issue create --severity' "$repo/.git/senior-mode/runs/"*/10.prompt ||
   fail "A: the session prompt does not say to file a risk outside the ticket"
@@ -355,6 +358,78 @@ grep -q 'needs a data migration' "$work/out" || fail "C: report misses the reaso
 [ "$(grep -n '^pr list' "$GH_LOG" | tail -1 | cut -d: -f1)" -gt "$(grep -n 'issues/30/comments' "$GH_LOG" | tail -1 | cut -d: -f1)" ] ||
   fail "C: clean did not run after the last ticket: $(cat "$GH_LOG")"
 outcome_is 30
+
+# UW (#748): the usage window of the subscription, read from the rate_limit_event lines of the session stream into usage.json.
+# rl <5h fraction> <7d fraction>: one event line, the shape of docs/spikes/usage-window-signals.md.
+rl() {
+  jq -nc --argjson f "$1" --argjson s "$2" '{type: "rate_limit_event", rate_limit_info: {status: "allowed", resetsAt: 1795589400, rateLimitType: "five_hour",
+    unifiedWindows: ({five_hour: {utilization: $f, resetsAt: 1795589400, status: "allowed"}} + (if $s == null then {} else {seven_day: {utilization: $s, resetsAt: 1795777200, status: "allowed"}} end))}}'
+}
+config '{}'
+board 40 '[]'
+session 40-sonnet delivered pr
+rl 0.42 0.71 >"$FIX/stream-40"
+t0=$(date +%s)
+run || fail "UW: run failed: $(cat "$work/out")"
+t1=$(date +%s)
+d=$(run_dir)
+uw=$d/usage.json
+[ -f "$uw" ] || fail "UW: no usage.json after a session with a rate_limit_event"
+jq -e --argjson a "$t0" --argjson b "$t1" '.five_hour | .window == "five_hour" and .used_percent == 42 and .resets_at == 1795589400 and .observed_at >= $a and .observed_at <= $b' "$uw" >/dev/null ||
+  fail "UW: the five_hour window: $(cat "$uw" 2>&1)"
+jq -e '.seven_day | .window == "seven_day" and .used_percent == 71 and .resets_at == 1795777200' "$uw" >/dev/null || fail "UW: the seven_day window: $(cat "$uw" 2>&1)"
+# The session result stays what other readers saw: the result object alone, not the stream.
+uwj=$d/40-sonnet.json
+jq -e '.type == "result" and .result == "ok" and (.modelUsage | has("claude-sonnet"))' "$uwj" >/dev/null || fail "UW: the session result is not readable as before: $(cat "$uwj" 2>&1)"
+[ "$(grep -c '' "$uwj")" -eq 1 ] || fail "UW: the session result holds more than the result: $(cat "$uwj")"
+jq -e 'select(.ticket == 40) | .input == 3' "$repo/.git/senior-mode/usage.jsonl" >/dev/null || fail "UW: the token ledger lost the session: $(cat "$repo/.git/senior-mode/usage.jsonl")"
+# Two events: the last one per window wins; a window the last event lacks keeps its earlier value.
+board 41 '[]'
+session 41-sonnet delivered pr
+{ rl 0.10 0.20; echo 'not json'; rl 0.55 null; } >"$FIX/stream-41"
+run || fail "UW: run 2 failed: $(cat "$work/out")"
+uw=$(run_dir)/usage.json
+jq -e '.five_hour.used_percent == 55 and .seven_day.used_percent == 20' "$uw" >/dev/null || fail "UW: two events, not the last one per window: $(cat "$uw" 2>&1)"
+# No event: usage.json is not created, and the session result is the one it printed.
+board 42 '[]'
+session 42-sonnet delivered pr
+run || fail "UW: run 3 failed: $(cat "$work/out")"
+d=$(run_dir)
+[ ! -e "$d/usage.json" ] || fail "UW: usage.json created without any event: $(cat "$d/usage.json")"
+jq -e '.type == "result" and .result == "ok"' "$d/42-sonnet.json" >/dev/null || fail "UW: no event: the session result changed: $(cat "$d/42-sonnet.json" 2>&1)"
+# The reader: SENIOR_MODE_USAGE replaces usage.json; a signal over 15 minutes old while sessions run is unknown, logged once.
+(
+  cd "$repo" || exit 1
+  # shellcheck source=/dev/null
+  . "$cli_lib/common.sh"
+  # shellcheck source=/dev/null
+  . "$cli_lib/state.sh"
+  # shellcheck source=/dev/null
+  . "$cli_lib/run.sh"
+  # shellcheck disable=SC2329 # called by usage_windows
+  serve_now() { echo 2000000000; }
+  fresh=$((2000000000 - 60))
+  old=$((2000000000 - 1200))
+  RUN_DIR=$work/uwdir
+  mkdir -p "$RUN_DIR"
+  jq -nc --argjson t "$fresh" '{five_hour: {window: "five_hour", used_percent: 10, resets_at: 1, observed_at: $t}}' >"$RUN_DIR/usage.json"
+  jq -nc --argjson t "$fresh" '{five_hour: {window: "five_hour", used_percent: 90, resets_at: 2, observed_at: $t}, seven_day: {window: "seven_day", used_percent: 30, resets_at: 3, observed_at: $t}}' >"$work/override.json"
+  unset SENIOR_MODE_USAGE SERVE_DIR
+  usage_windows 1 || echo "FAIL: UW: usage.json not read"
+  [ "$(jq -r .five_hour.used_percent <<<"$USAGE_WINDOWS")" = 10 ] || echo "FAIL: UW: the reader did not return usage.json: $USAGE_WINDOWS"
+  export SENIOR_MODE_USAGE=$work/override.json
+  usage_windows 1 || echo "FAIL: UW: SENIOR_MODE_USAGE not read"
+  [ "$(jq -c '[.five_hour.used_percent, .seven_day.used_percent]' <<<"$USAGE_WINDOWS")" = '[90,30]' ] || echo "FAIL: UW: SENIOR_MODE_USAGE did not replace usage.json: $USAGE_WINDOWS"
+  jq -nc --argjson t "$old" '{five_hour: {window: "five_hour", used_percent: 50, resets_at: 1, observed_at: $t}}' >"$work/stale.json"
+  export SENIOR_MODE_USAGE=$work/stale.json
+  usage_windows 1 2>"$work/stale.err" && echo "FAIL: UW: a 20-minute-old signal with sessions running was used: $USAGE_WINDOWS"
+  usage_windows 1 2>>"$work/stale.err" && echo "FAIL: UW: a stale signal was used at the second read"
+  [ "$(grep -c 'usage' "$work/stale.err")" -eq 1 ] || echo "FAIL: UW: the stale signal is not logged once: $(cat "$work/stale.err")"
+  usage_windows 0 && [ "$(jq -r .five_hour.used_percent <<<"$USAGE_WINDOWS")" = 50 ] || echo "FAIL: UW: with no session running the old signal is dropped"
+  exit 0
+) >"$work/uw.out" 2>&1
+grep -q '^FAIL' "$work/uw.out" && { cat "$work/uw.out"; failures=$((failures + 1)); }
+grep -q 'syntax error\|command not found\|unbound' "$work/uw.out" && fail "UW: $(cat "$work/uw.out")"
 
 # C2 (#582): a blocked or duplicate ticket is neither outgrown nor failed, and is not retried on Opus: `blocked` labels the
 # ticket and names the blocker, `duplicate` asks a human to close it; neither stops the run or counts for the breaker.

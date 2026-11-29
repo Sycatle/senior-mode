@@ -234,11 +234,20 @@ run_session_id() {
 # leave <n>.exit, and run would wait for the whole timeout.
 # shellcheck disable=SC2016 # lines of the script, expanded when it runs
 run_launch() {
-  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid=""
+  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid="" mode idflag=--session-id prompt=$RUN_DIR/$1.prompt
   local -a SESSION_FLAGS
-  rm -f "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.pgid" "$RUN_DIR/$n.sid"
-  # The id of the session (#360): claude writes its transcript, live, to <projects>/<cwd>/<id>.jsonl, which the watchdog reads.
-  if [ "$(config_get agent.command)" = claude ] && sid=$(run_session_id); then state_put "$RUN_DIR/$n.sid" "$sid"; else sid=""; fi
+  # A session that follows an interrupted one resumes it, or starts again from a checkpoint (#388).
+  mode=$(run_relaunch "$n")
+  [ -z "$mode" ] || prompt=$RUN_DIR/$n.relaunch
+  rm -f "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.pgid"
+  if [ "${mode%% *}" = resume ]; then
+    sid=${mode#* }
+    idflag=--resume
+  else
+    rm -f "$RUN_DIR/$n.sid"
+    # The id of the session (#360): claude writes its transcript, live, to <projects>/<cwd>/<id>.jsonl, which the watchdog reads.
+    if [ "$(config_get agent.command)" = claude ] && sid=$(run_session_id); then state_put "$RUN_DIR/$n.sid" "$sid"; else sid=""; fi
+  fi
   RUN_MODEL[$n]=$model
   RUN_STARTED[$n]=$SECONDS
   dir=${RUN_CWD[$n]:-${RUN_WT[$n]}}
@@ -256,9 +265,9 @@ run_launch() {
     # Through `slot` (#153): a slot of its own, among the ${parallel:-autonomy.parallel} of the run.
     printf 'SENIOR_MODE_RUN=1 %sSENIOR_MODE_RUN_OUTCOME=%q SENIOR_MODE_RUN_PLAN=%q SENIOR_MODE_SLOTS=%q %q slot -- %q -p --model %q --permission-mode bypassPermissions --output-format %s' \
       "${RUN_ROLE[$n]:+SENIOR_MODE_ROLE=${RUN_ROLE[$n]} }" "$RUN_DIR/$n.outcome" "$RUN_DIR/$n.plan" "${parallel:-$(config_get autonomy.parallel)}" "$SELF" "$RUN_CLAUDE" "$model" "$fmt"
-    [ -z "$sid" ] || printf ' --session-id %q' "$sid"
+    [ -z "$sid" ] || printf ' %s %q' "$idflag" "$sid"
     [ ${#SESSION_FLAGS[@]} -eq 0 ] || printf ' %q' "${SESSION_FLAGS[@]}"
-    printf ' "$(cat %q)" >%q 2>%q\n' "$RUN_DIR/$n.prompt" "$RUN_DIR/$n-$model.json" "$RUN_DIR/$n-$model.log"
+    printf ' "$(cat %q)" >%q 2>%q\n' "$prompt" "$RUN_DIR/$n-$model.json" "$RUN_DIR/$n-$model.log"
     echo 'rc=$?'
     run_usage_line "$n" "${RUN_ROLE[$n]:-ticket}" "$RUN_DIR/$n-$model.json"
     printf 'echo $rc >%q.tmp && mv %q.tmp %q\n' "$RUN_DIR/$n.exit" "$RUN_DIR/$n.exit" "$RUN_DIR/$n.exit"
@@ -291,19 +300,75 @@ run_launch() {
   fault_point after-launch
 }
 
+# What the next session of ticket $1 is after an interrupted one (#388, spec 373 section 5): <n>.interrupted (the model, the cause, then the
+# end of the log of the session) says the last session was cut short. Prints `resume <id>` and writes the prompt of the new session to
+# <n>.relaunch when the id is known and fewer than two resumes failed in a row; else `fresh`, with the original prompt and a checkpoint of the
+# branch (run_checkpoint_facts). Nothing for any other session. <n>.resuming keeps what <n>.interrupted held while the resume runs.
+run_relaunch() {
+  local n=$1 f=$RUN_DIR/$1.interrupted sid
+  [ -s "$f" ] || { rm -f "$RUN_DIR/$n.resuming"; return 0; }
+  case ${RUN_ROLE[$n]:-ticket} in ticket | test-author) ;; *) return 0 ;; esac
+  sid=$(cat "$RUN_DIR/$n.sid" 2>/dev/null) || sid=""
+  if [ "$(config_get agent.command)" = claude ] && [[ $sid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && [ "$(state_num "$RUN_DIR/$n.resumefail")" -lt 2 ]; then
+    state_write "$RUN_DIR/$n.resuming" <"$f"
+    printf 'The session was interrupted by %s; continue where you stopped.\n' "$(sed -n 2p "$f")" | state_write "$RUN_DIR/$n.relaunch"
+    rm -f "$f"
+    echo "resume $sid"
+  else
+    { cat "$RUN_DIR/$n.prompt"; run_checkpoint_facts "$n" "$(sed -n 2p "$f")" "$f"; } | state_write "$RUN_DIR/$n.relaunch"
+    rm -f "$f" "$RUN_DIR/$n.resuming"
+    echo fresh
+  fi
+}
+
+# What is known of the interrupted session of ticket $1 ($2 the cause, $3 its <n>.interrupted), for a session that starts again on
+# its branch: the commits ahead of the base, the pull request with its statuses and review comments, `git status --short`, and the
+# last 30 lines of the log. Whatever GitHub does not answer is left out.
+run_checkpoint_facts() {
+  local n=$1 wt=${RUN_CWD[$1]:-${RUN_WT[$1]:-}} prs num sha out
+  printf '\nThe previous session of this ticket was interrupted by %s and could not be resumed. Its work is in this worktree and on its branch: continue from there, do not start over.\n' "$2"
+  out=$(git -C "$wt" log --oneline -n 30 "$RUN_BASE..HEAD" 2>/dev/null) || out=""
+  printf '\nCommits ahead of %s:\n%s\n' "$RUN_BASE" "${out:-none}"
+  prs=$(gh_retry api "repos/$RUN_SLUG/pulls?head=${RUN_SLUG%%/*}:${RUN_BRANCH[$n]:-}&state=open" 2>/dev/null) || prs='[]'
+  num=$(jq -r '.[0].number // empty' <<<"$prs" 2>/dev/null) || num=""
+  sha=$(jq -r '.[0].head.sha // empty' <<<"$prs" 2>/dev/null) || sha=""
+  if [ -n "$num" ]; then
+    printf '\nPull request #%s' "$num"
+    [ -z "$sha" ] || out=$(gh_retry api "repos/$RUN_SLUG/commits/$sha/status" 2>/dev/null | jq -r '.statuses[]? | "\(.context) \(.state)"' 2>/dev/null | head -n 20) || out=""
+    printf ', statuses: %s\n' "$(tr '\n' ',' <<<"${out:-none}" | sed 's/,$//; s/,/, /g')"
+    out=$(gh_retry api "repos/$RUN_SLUG/pulls/$num/comments" 2>/dev/null | jq -r '.[]? | "\(.path): \(.body)"' 2>/dev/null | head -n 20 | cut -c1-300) || out=""
+    printf 'Review comments:\n%s\n' "${out:-none}"
+  else
+    printf '\nNo open pull request yet.\n'
+  fi
+  out=$(git -C "$wt" status --short 2>/dev/null | head -n 30) || out=""
+  printf '\ngit status --short:\n%s\n' "${out:-clean}"
+  printf '\nEnd of the log of the previous session:\n%s\n' "$(sed -n '3,$p' "$3" | tail -n 30)"
+}
+
+# Is a process of the session of ticket $1 (its process group, <n>.pgid) still alive? A zombie is not.
+run_group_live() {
+  local pgid
+  pgid=$(cat "$RUN_DIR/$1.pgid" 2>/dev/null) || return 1
+  [[ $pgid =~ ^([2-9]|[1-9][0-9]+)$ ]] || return 1
+  ps -A -o pgid=,stat= 2>/dev/null | awk -v g="$pgid" '$1 == g && $2 !~ /^Z/ {found = 1} END {exit !found}'
+}
+
 # What serve keeps of a session before it starts it (<n>.meta, spec 373, section 2): the intent that a restarted serve
 # reads to adopt the session, or to put its ticket back. A session of a ticket also leaves a marker in the git directory of
 # its worktree, so that its worktree is known for one of serve's when the serve dir is gone.
 run_meta() {
-  local n=$1 model=$2 role=${RUN_ROLE[$1]:-ticket} pr="" sha=""
+  local n=$1 model=$2 role=${RUN_ROLE[$1]:-ticket} pr="" sha="" session
+  session=$(cat "$RUN_DIR/$n.sid" 2>/dev/null) || session=""
   if [ "$role" = reviewer ]; then
     pr=${SERVE_PR[$n]:-}
     sha=${SERVE_SHA[$n]:-}
   fi
   jq -nc --argjson n "$n" --arg role "$role" --arg model "$model" --arg branch "${RUN_BRANCH[$n]:-}" --arg wt "${RUN_WT[$n]:-}" \
-    --arg cwd "${RUN_CWD[$n]:-}" --arg batch "${RUN_BATCH[$n]:-}" --arg pr "$pr" --arg sha "$sha" --argjson started "$(serve_now)" \
+    --arg cwd "${RUN_CWD[$n]:-}" --arg batch "${RUN_BATCH[$n]:-}" --arg pr "$pr" --arg sha "$sha" --arg session "$session" \
+    --argjson started "$(serve_now)" \
     '{ticket: $n, role: $role, model: $model, branch: $branch, worktree: $wt, cwd: $cwd, batch: $batch, pr: $pr, sha: $sha,
-    started: $started}' | state_write "$RUN_DIR/$n.meta"
+    session: $session, started: $started}' | state_write "$RUN_DIR/$n.meta"
   [ "$role" = reviewer ] || [ "$role" = framer ] || run_mark "$n"
 }
 
@@ -356,12 +421,18 @@ run_timebox() {
 # that cannot set senior-mode/review (#305).
 run_start() {
   local model=sonnet
+  # The group of an interrupted session that is still alive is not run over (#388).
+  if [ -s "$RUN_DIR/$1.interrupted" ] && run_group_live "$1"; then
+    echo "#$1: its previous session is still running; not resumed" >&2
+    return 1
+  fi
   run_open "$1" || return 1
   rm -f "$RUN_DIR/$1.batch"
   run_timebox "$1"
   # A session that a transient error interrupted (serve_transient) resumes on its model, with its prompt as it was.
-  if [ -s "$RUN_DIR/$1.model" ] && [ -s "$RUN_DIR/$1.prompt" ]; then
-    model=$(cat "$RUN_DIR/$1.model")
+  if { [ -s "$RUN_DIR/$1.model" ] || [ -s "$RUN_DIR/$1.interrupted" ]; } && [ -s "$RUN_DIR/$1.prompt" ]; then
+    if [ -s "$RUN_DIR/$1.model" ]; then model=$(cat "$RUN_DIR/$1.model"); else model=$(sed -n 1p "$RUN_DIR/$1.interrupted"); fi
+    [[ $model =~ ^[a-z0-9.-]+$ ]] || model=sonnet
     [ -z "${RUN_BATCH[$1]:-}" ] || state_put "$RUN_DIR/$1.batch" "${RUN_BATCH[$1]}"
   elif [ -n "${RUN_BATCH[$1]:-}" ]; then
     # The tickets of the batch, for serve_recover to find them after a restart.

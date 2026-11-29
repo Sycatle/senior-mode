@@ -7,7 +7,8 @@
 # "vanish:<message>" to die with the message on stderr and no exit code, "slow" to end once $FIX/release-<n> exists (the case creates it; bounded at 60 s), "limit" to end on the subscription usage limit with the message in
 # $FIX/limit-msg, "flaky:<message>" to die once with the message on stderr (exit 1), then behave; the file claude-<n>-<model>-<role> wins over claude-<n>-<model> for a session with that
 # SENIOR_MODE_ROLE, and <file>.<k> wins for the k-th session of that ticket, model and role; line 2 may be "pr:<number>" for another pull request number; line 4: "review:<state>" posts
-# senior-mode/review on the head checked out, "commit" commits a test file). gh serves the open pull requests,
+# senior-mode/review on the head checked out, "commit" commits a test file). A session started with --resume <id> dies with
+# "No conversation found" when $FIX/resume-fail-<n> exists; $FIX/args-all-<n> has one line per session, $FIX/meta-at-start-<n> the meta it found. gh serves the open pull requests,
 # their statuses and their merge state from $FIX (see the helpers below). systemctl logs its calls to $SYS_LOG. SENIOR_MODE_SERVE_ONCE=1 makes serve poll once, wait for
 # its sessions and exit; SENIOR_MODE_NOW is its clock; SENIOR_MODE_LOADAVG stands in for the load average.
 # shellcheck disable=SC2016,SC2034,SC2154 # jq programs and stub bodies; variables read by the files that source this one
@@ -112,6 +113,7 @@ case "$*" in
     n=$(sed -E 's#^[a-z]+/([0-9]+)-.*#\1#' <<<"$br")
     echo "[{\"number\": $((n + 100)), \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": []}]" >"$FIX/pulls-$n"
     echo "{\"number\": $((n + 100))}" | respond ;;
+  "api repos/acme/app/pulls/"*"/comments"*) { cat "$FIX/review-comments-$(sed -E 's#.*/pulls/([0-9]+)/comments.*#\1#' <<<"$*").json" 2>/dev/null || echo '[]'; } | respond ;;
   "api repos/acme/app/pulls/"*"/reviews"*) { cat "$FIX/reviews-$(sed -E 's#.*/pulls/([0-9]+)/reviews.*#\1#' <<<"$*")" 2>/dev/null || echo 0; } ;;
   "api repos/acme/app/pulls/"[0-9]*) cat "$FIX/pull-$(sed -E 's#^api repos/acme/app/pulls/([0-9]+).*#\1#' <<<"$*").json" | respond ;;
   "api repos/acme/app/pulls?head="*)
@@ -148,6 +150,15 @@ fi
 n=$(sed -nE 's#.*/senior-mode/worktrees/[^/]+/(review-|idea-)?([0-9]+)(-[rb][0-9]+)?$#\2#p' <<<"$PWD")
 [ -n "$n" ] || exit 0
 printf '%s\n' "${*:1:$#-1}" >"$FIX/args-$n"
+# One line per session of the ticket, `<cwd> <arguments>`, and the meta serve had written when the session started (#388).
+printf '%s %s\n' "$PWD" "${*:1:$#-1}" >>"$FIX/args-all-$n"
+cp "$FIX/../app/.git/senior-mode/serve/$n.meta" "$FIX/meta-at-start-$n" 2>/dev/null || true
+# --resume <id>: $FIX/resume-fail-<n> makes the id unknown to claude, as a transcript that is gone is.
+for ((i = 0; i < $#; i++)); do [ "${args[i]}" != --resume ] || resume=${args[i + 1]}; done
+if [ -n "${resume:-}" ] && [ -f "$FIX/resume-fail-$n" ]; then
+  echo "No conversation found with session ID: $resume" >&2
+  exit 1
+fi
 # $FIX/transcript-<n>: the transcript the session writes (#360), where claude keeps it: $CLAUDE_CONFIG_DIR/projects/<cwd>/<--session-id>.jsonl.
 for ((i = 0; i < $#; i++)); do [ "${args[i]}" != --session-id ] || sid=${args[i + 1]}; done
 if [ -n "${sid:-}" ] && [ -f "$FIX/transcript-$n" ]; then

@@ -286,6 +286,53 @@ serve_rebase() {
   serve_requalify "$t" "$pr" "$old" "$new" "$ref"
 }
 
+# The pull request $2 of ticket $1 (branch $3) conflicts with its base only in files of serve.sharedPaths (#719): serve
+# rebases the branch itself in a worktree, resolves each conflicted file with the additive merge (lib/additive.sh), pushes
+# with --force-with-lease on that branch only, says so on the pull request and requalifies the new head (serve_requalify).
+# Returns 0 when it did; 1 when it did not (nothing is left behind, the reason is logged): the integrator takes over.
+serve_additive() {
+  local t=$1 pr=$2 ref=$3 paths wt old new files f why="" rc=0 all="" tmp b o th
+  paths=$(additive_shared_paths)
+  [ -n "$paths" ] || return 1
+  old=$(git rev-parse "origin/$ref" 2>/dev/null) || return 1
+  wt=$(worktree_path "$RUN_ROOT" "additive-$t")
+  git worktree remove --force "$wt" 2>/dev/null || true
+  git worktree add -q --detach "$wt" "$old" 2>/dev/null || return 1
+  tmp=$(mktemp -d) || return 1
+  git -C "$wt" -c core.hooksPath=/dev/null rebase -q "$RUN_BASE" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] && why="the rebase found no conflict to resolve"
+  while [ "$rc" -ne 0 ]; do
+    files=$(git -C "$wt" diff --name-only --diff-filter=U)
+    [ -n "$files" ] || { why="the rebase stopped with no conflicted file"; break; }
+    while IFS= read -r f; do
+      grep -Fxq -- "$f" <<<"$paths" || { why="$f conflicts and is not in serve.sharedPaths"; break 2; }
+      git -C "$wt" show ":1:$f" >"$tmp/b" 2>/dev/null && git -C "$wt" show ":2:$f" >"$tmp/o" 2>/dev/null &&
+        git -C "$wt" show ":3:$f" >"$tmp/t" 2>/dev/null || { why="$f has no common version on both sides"; break 2; }
+      why=$(additive_resolve "$wt" "$f" "$tmp/b" "$tmp/o" "$tmp/t" 2>&1 >/dev/null) || { why=$(head -n 1 <<<"$why"); break 2; }
+      why=""
+      all=$all${all:+, }\`$f\`
+    done <<<"$files"
+    rc=0
+    GIT_EDITOR=true git -C "$wt" -c core.hooksPath=/dev/null rebase --continue >/dev/null 2>&1 || rc=$?
+  done
+  rm -rf "$tmp"
+  if [ -z "$why" ] && [ -n "$all" ]; then
+    new=$(git -C "$wt" rev-parse HEAD)
+    git_bound -C "$wt" push -q --force-with-lease="refs/heads/$ref:$old" origin "HEAD:refs/heads/$ref" >/dev/null 2>&1 ||
+      why="the push of $ref was refused"
+  fi
+  if [ -n "$why" ] || [ -z "$all" ]; then
+    git -C "$wt" rebase --abort 2>/dev/null || true
+    git worktree remove --force "$wt" 2>/dev/null || true
+    echo "#$t: pull request #$pr conflicts with $RUN_BASE; the mechanical merge of the shared files did not apply (${why:-no conflict found}); the integrator resolves it"
+    return 1
+  fi
+  git worktree remove --force "$wt" 2>/dev/null || true
+  echo "#$t: pull request #$pr conflicted with $RUN_BASE on $all, in serve.sharedPaths; serve resolved it mechanically"
+  gh_bound api "repos/$RUN_SLUG/issues/$pr/comments" -f body="senior-mode serve resolved the conflict with $RUN_BASE mechanically on $all (serve.sharedPaths: each side's additions kept), with no integrator session. It pushed \`${old:0:7}\` to \`${new:0:7}\` on \`$ref\` with \`--force-with-lease\`." >/dev/null || true
+  serve_requalify "$t" "$pr" "$old" "$new" "$ref"
+}
+
 # The pull request $2 of ticket $1 (branch $3) conflicts with its base: an Opus integrator session resolves it
 # on the branch <branch>-r2 (-r3 the second time), in a worktree of its own, and opens a pull request that says
 # "Supersedes #<old>". A resolution that was tried twice is a person's. Returns 0 when a session started.
@@ -300,6 +347,7 @@ serve_conflict() {
     return 1
   fi
   git_bound fetch -q origin 2>/dev/null || true
+  ! serve_additive "$t" "$pr" "$ref" || return 0
   ro=$(serve_readonly_changed "$ref")
   [ -n "$ro" ] || serve_can_launch "$t" || return 1
   # The next free -rN: a branch an earlier attempt pushed is not overwritten.

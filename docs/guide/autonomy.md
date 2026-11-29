@@ -468,7 +468,7 @@ shows the same patches, check and publish run again on the new head and the revi
 review is requested. When the tree of the new head (`git rev-parse <head>^{tree}`) is that of a commit of the pull request
 with `senior-mode/ci` success, check does not run: the status is carried over to the new head with a description naming the
 tree and the commit, publish only adds the security status, and one comment on the pull request says which tree, which
-commit and that no check ran. A conflict starts an Opus `integrator` session on `<branch>-r2` (`-r3` once more, then
+commit and that no check ran. A conflict only in files of `serve.sharedPaths` (a `package.json` that two tickets each added a script to, a Markdown file, a lockfile) is resolved by `serve` without a session: it rebases the branch in a worktree, merges each file additively (`lib/additive.sh`), pushes with `--force-with-lease` on that branch only, says on the pull request which files it resolved mechanically, and checks and publishes the new head as after a server rebase; a conflict in any other file, an empty `serve.sharedPaths` or a merge that fails (the same script changed twice: the reason is logged) leaves the branch as it was. Any other conflict starts an Opus `integrator` session on `<branch>-r2` (`-r3` once more, then
 `needs-human`), whose pull request supersedes and closes the old one. When the base changed a file the session sandbox
 keeps read-only (`.claude/settings.json`, `.claude/settings.local.json`), `serve` rebases the branch itself on the next
 free `-rN`: clean, it pushes it and opens the pull request with `Supersedes #<old>`, with no session; on a conflict it

@@ -22,90 +22,7 @@ fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
 server=$work/server
 mkdir -p "$server/refs" "$server/obj" "$work/stub"
-cat >"$work/stub/gh" <<'STUB'
-#!/usr/bin/env bash
-# gh api for the git database: refs (create-if-absent, fast-forward-only), commits, the empty tree. Locked: one request at a time.
-set -u
-[ "${1:-}" = api ] || { echo "gh stub: only api" >&2; exit 1; }
-shift
-method=GET include=0 input="" path="" jqf=""
-declare -A f
-parents=()
-while [ $# -gt 0 ]; do
-  case $1 in
-    -X | --method) method=$2; shift ;;
-    -i | --include) include=1 ;;
-    --input) input=$2; shift ;;
-    --jq | -q) jqf=$2; shift ;;
-    -f | -F | --field | --raw-field)
-      k=${2%%=*}; v=${2#*=}
-      case $k in parents\[\]) parents+=("$v") ;; *) f[$k]=$v ;; esac
-      shift ;;
-    -H | --header) shift ;;
-    -*) ;;
-    *) path=$1 ;;
-  esac
-  shift
-done
-if [ -n "$input" ]; then
-  body=$(cat)
-  for k in ref sha message tree force; do v=$(jq -r --arg k "$k" '.[$k] // empty' <<<"$body"); [ -z "$v" ] || f[$k]=$v; done
-  while IFS= read -r p; do [ -z "$p" ] || parents+=("$p"); done < <(jq -r '.parents[]? // empty' <<<"$body")
-fi
-exec 9>"$GH_SERVER/lock"
-flock 9
-now=$(cat "$GH_SERVER/now")
-echo "$method $path" >>"$GH_SERVER/log"
-reply() { # status json
-  if [ "$include" = 1 ]; then
-    printf 'HTTP/2.0 %s\r\nDate: %s\r\nContent-Type: application/json\r\n\r\n' "$1" "$(LC_ALL=C date -u -d "@$now" '+%a, %d %b %Y %H:%M:%S GMT')"
-  fi
-  if [ -n "$jqf" ]; then jq -r "$jqf" <<<"$2"; else printf '%s\n' "$2"; fi
-  [ "${1%% *}" -lt 400 ] || { [ "$include" = 1 ] || echo "gh: $(jq -r .message <<<"$2") (HTTP ${1%% *})" >&2; exit 1; }
-  exit 0
-}
-refkey() { printf '%s' "$1" | tr '/' '_'; }
-is_ancestor() { # ancestor descendant
-  local c=$2
-  while [ -n "$c" ]; do
-    [ "$c" != "$1" ] || return 0
-    c=$(jq -r '.parents[0].sha // empty' "$GH_SERVER/obj/$c")
-  done
-  return 1
-}
-case "$method $path" in
-  "POST repos/"*/git/trees) reply "201 Created" '{"sha":"4b825dc642cb6eb9a060e54bf8d69288fbee4904"}' ;;
-  "POST repos/"*/git/commits)
-    sha=$(printf '%s' "${f[message]:-}${parents[*]:-}$now$RANDOM$RANDOM" | sha1sum | cut -d' ' -f1)
-    jq -n --arg s "$sha" --arg m "${f[message]:-}" --arg t "${f[tree]:-}" '$ARGS.positional as $p | {sha: $s, message: $m, tree: {sha: $t}, parents: [$p[] | {sha: .}]}' --args "${parents[@]:-}" |
-      sed 's/{"sha":""}//' >"$GH_SERVER/obj/$sha"
-    jq -c '.parents |= map(select(.sha != ""))' "$GH_SERVER/obj/$sha" >"$GH_SERVER/obj/$sha.tmp" && mv "$GH_SERVER/obj/$sha.tmp" "$GH_SERVER/obj/$sha"
-    reply "201 Created" "$(cat "$GH_SERVER/obj/$sha")" ;;
-  "GET repos/"*/git/commits/*) sha=${path##*/}; [ -e "$GH_SERVER/obj/$sha" ] || reply "404 Not Found" '{"message":"Not Found"}'; reply "200 OK" "$(cat "$GH_SERVER/obj/$sha")" ;;
-  "GET repos/"*/git/ref/* | "GET repos/"*/git/refs/*)
-    ref=${path#*/git/ref/}; ref=${ref#refs/}; ref=refs/${ref#refs/}
-    [ -e "$GH_SERVER/refs/$(refkey "$ref")" ] || reply "404 Not Found" '{"message":"Not Found"}'
-    reply "200 OK" "$(jq -n --arg r "$ref" --arg s "$(cat "$GH_SERVER/refs/$(refkey "$ref")")" '{ref: $r, object: {sha: $s, type: "commit"}}')" ;;
-  "POST repos/"*/git/refs)
-    ref=${f[ref]:-}
-    [[ $ref == refs/* ]] || reply "422 Unprocessable Entity" '{"message":"Invalid ref"}'
-    [ ! -e "$GH_SERVER/refs/$(refkey "$ref")" ] || reply "422 Unprocessable Entity" '{"message":"Reference already exists"}'
-    [ -e "$GH_SERVER/obj/${f[sha]:-}" ] || reply "422 Unprocessable Entity" '{"message":"Object does not exist"}'
-    printf '%s' "${f[sha]}" >"$GH_SERVER/refs/$(refkey "$ref")"
-    echo "write $ref ${f[sha]}" >>"$GH_SERVER/log"
-    reply "201 Created" "$(jq -n --arg r "$ref" --arg s "${f[sha]}" '{ref: $r, object: {sha: $s}}')" ;;
-  "PATCH repos/"*/git/refs/*)
-    ref=${path#*/git/refs/}; ref=refs/${ref#refs/}
-    [ -e "$GH_SERVER/refs/$(refkey "$ref")" ] || reply "422 Unprocessable Entity" '{"message":"Reference does not exist"}'
-    [ -e "$GH_SERVER/obj/${f[sha]:-}" ] || reply "422 Unprocessable Entity" '{"message":"Object does not exist"}'
-    [ "${f[force]:-false}" = false ] || reply "422 Unprocessable Entity" '{"message":"force is not allowed"}'
-    is_ancestor "$(cat "$GH_SERVER/refs/$(refkey "$ref")")" "${f[sha]}" || reply "422 Unprocessable Entity" '{"message":"Update is not a fast forward"}'
-    printf '%s' "${f[sha]}" >"$GH_SERVER/refs/$(refkey "$ref")"
-    echo "write $ref ${f[sha]}" >>"$GH_SERVER/log"
-    reply "200 OK" "$(jq -n --arg r "$ref" --arg s "${f[sha]}" '{ref: $r, object: {sha: $s}}')" ;;
-  *) reply "404 Not Found" '{"message":"stub: not implemented"}' ;;
-esac
-STUB
+cp "$here/lib/gh-git-stub.sh" "$work/stub/gh"
 chmod +x "$work/stub/gh"
 export PATH="$work/stub:$PATH" GH_SERVER="$server" SENIOR_MODE_RETRY_DELAY=0
 
@@ -232,5 +149,34 @@ lease B $T0 lease_claim ticket-12 || fail "release: a new claim was not accepted
 r2=$(ref_sha)
 [ "$(field "$r2" worker)" = B ] && [ "$(field "$r2" reason)" = claim ] || fail "release: the new claim is not B's: $(commit_json "$r2")"
 [ "$(jq -r '.parents[0].sha' "$server/obj/$r2")" = "$r1" ] || fail "release: the new claim is not a child of the release"
+
+# 6. lease_list [<numbers>]: the leases of the tickets as a JSON array {name, worker, expires, renewed, reason, valid, left};
+# valid is "not released and not expired plus the grace" in server time; 3 and "clock" when the local clock is off.
+rm -f "$server"/refs/*
+set_server $T0
+lease A $T0 lease_claim ticket-12 || fail "list: claim 12 failed"
+lease B $T0 lease_claim ticket-13 || fail "list: claim 13 failed"
+lease A $T0 lease_claim ticket-14 || fail "list: claim 14 failed"
+lease A $T0 lease_release ticket-14 || fail "list: release 14 failed"
+lease A $T0 lease_claim review-9 || fail "list: claim review-9 failed"
+res=$(lease A $T0 lease_list)
+[ "$(jq -c '[.[] | [.name, .worker, .valid]]' <<<"$res")" = '[["ticket-12","A",true],["ticket-13","B",true],["ticket-14","A",false]]' ] ||
+  fail "list: $res"
+[ "$(jq -r '.[] | select(.name == "ticket-12") | .left' <<<"$res")" -eq 600 ] || fail "list: left of 12 is not 600: $res"
+res=$(lease A $T0 lease_list "13 14")
+[ "$(jq -c '[.[].name]' <<<"$res")" = '["ticket-13","ticket-14"]' ] || fail "list: the numbers do not filter: $res"
+set_server $((T0 + 631))
+res=$(lease A $((T0 + 631)) lease_list "12")
+[ "$(jq -c '.[0].valid' <<<"$res")" = false ] || fail "list: an expired lease is valid: $res"
+set_server $((T0 + 630))
+res=$(lease A $((T0 + 630)) lease_list "12")
+[ "$(jq -c '.[0].valid' <<<"$res")" = true ] || fail "list: a lease in its grace is not valid: $res"
+set_server $T0
+lease A $((T0 + 160)) lease_list >"$work/out"
+[ $? -eq 3 ] || fail "list: a clock 160 s off did not return 3"
+grep -qi clock "$work/err" || fail "list: no clock message: $(cat "$work/err")"
+[ ! -s "$work/out" ] || fail "list: a clock off still listed: $(cat "$work/out")"
+rm -f "$server"/refs/*
+[ "$(lease A $T0 lease_list)" = '[]' ] || fail "list: no lease is not []: $(lease A $T0 lease_list)"
 
 exit "$failures"

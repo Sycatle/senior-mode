@@ -19,6 +19,9 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/stub" "$work/res" "$work/srv"
 ln -s "$(command -v sleep)" "$work/srv/tmux"
 export SRV=$work/srv
+# The ticket leases are refs of the git database, served by the shared stub (state in each case's $GH_SERVER).
+cp "$(dirname "$0")/lib/gh-git-stub.sh" "$work/gh-git"
+export work_git_stub=$work/gh-git
 
 cat >"$work/stub/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -36,6 +39,7 @@ case $mode in
       exit 1
     fi ;;
 esac
+case "$*" in "api -i -X "*) exec "$work_git_stub" "$@" ;; esac
 jqf="" prev=""
 for a in "$@"; do [ "$prev" = --jq ] && jqf=$a; prev=$a; done
 respond() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
@@ -97,8 +101,17 @@ case "$*" in
         "$FIX/board.json" >"$FIX/board.tmp" && mv "$FIX/board.tmp" "$FIX/board.json" ;;
   "api repos/acme/app/issues/"*"/labels"*)
     n=$(sed -E 's#^api repos/acme/app/issues/([0-9]+)/labels.*#\1#' <<<"$*")
-    jq -c --argjson n "$n" '(.data.node.items.nodes[] | select(.content.number == $n) | .content.labels.nodes) += [{name: "needs-human"}]' \
-      "$FIX/board.json" >"$FIX/board.tmp" && mv "$FIX/board.tmp" "$FIX/board.json"
+    # The label the call names: `-f labels[]=<name>` adds it, `labels/<name> -X DELETE` removes it (the lease labels worker:<name>
+    # are not needs-human).
+    if [[ "$*" == *" -X DELETE"* ]]; then
+      name=$(sed -E 's#^.*/labels/([^ ]+)( .*)?$#\1#; s#%3A#:#g' <<<"$*")
+      jq -c --argjson n "$n" --arg l "$name" '(.data.node.items.nodes[] | select(.content.number == $n) | .content.labels.nodes) |= map(select(.name != $l))' \
+        "$FIX/board.json" >"$FIX/board.tmp" && mv "$FIX/board.tmp" "$FIX/board.json"
+    else
+      name=$(sed -nE 's#^.* -f labels\[\]=([^ ]+).*#\1#p' <<<"$*")
+      jq -c --argjson n "$n" --arg l "${name:-needs-human}" '(.data.node.items.nodes[] | select(.content.number == $n) | .content.labels.nodes) |=
+        (if any(.[]; .name == $l) then . else . + [{name: $l}] end)' "$FIX/board.json" >"$FIX/board.tmp" && mv "$FIX/board.tmp" "$FIX/board.json"
+    fi
     echo '[]' ;;
   "api repos/acme/app/issues/"*"/comments"*) echo '{}' ;;
   "api repos/acme/app/dependabot/alerts"* | "api repos/acme/app/secret-scanning/alerts"*) echo '[]' | respond ;;
@@ -214,8 +227,8 @@ sweep="after-meta after-launch after-exit-read after-push after-pr-create before
 setup() {
   CASE=$1
   c=$work/$1
-  mkdir -p "$c/fix" "$c/claude-home" "$c/xdg" "$c/cfg"
-  export FIX=$c/fix GH_LOG=$c/gh.log CLAUDE_LOG=$c/claude.log XDG_DATA_HOME=$c/xdg CLAUDE_CONFIG_DIR=$c/claude-home XDG_CONFIG_HOME=$c/cfg \
+  mkdir -p "$c/fix" "$c/claude-home" "$c/xdg" "$c/cfg" "$c/lease-server/refs" "$c/lease-server/obj"
+  export GH_SERVER=$c/lease-server FIX=$c/fix GH_LOG=$c/gh.log CLAUDE_LOG=$c/claude.log XDG_DATA_HOME=$c/xdg CLAUDE_CONFIG_DIR=$c/claude-home XDG_CONFIG_HOME=$c/cfg \
     REMOTE=$c/github.com/acme/app.git SENIOR_MODE_MANAGED_SETTINGS=$c/managed.json SENIOR_MODE_DISK_FREE_FILE=$c/fix/disk-free \
     SENIOR_MODE_FAULT_DIR=$c/fix
   : >"$GH_LOG"

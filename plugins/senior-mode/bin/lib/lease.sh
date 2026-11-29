@@ -45,6 +45,15 @@ lease_ok() { case ${LEASE_STATUS:-} in 2??) return 0 ;; *) return 1 ;; esac; }
 
 lease_local_now() { echo "${SENIOR_MODE_NOW:-$(date +%s)}"; }
 
+# Sets LEASE_NOW (server time) from the last answer; fails, saying "clock", when the local clock is off from it by more than a
+# quarter of the TTL.
+lease_skew_ok() {
+  local offset
+  offset=$((LEASE_DATE - $(lease_local_now)))
+  LEASE_NOW=$LEASE_DATE
+  [ "${offset#-}" -le $(($(lease_ttl) / 4)) ] || { echo "lease: clock is ${offset}s off from GitHub; nothing is claimed (clock)" >&2; return 1; }
+}
+
 # Reads the lease <name>: sets LEASE_SHA, LEASE_JSON and LEASE_NOW (server time). 0 read; 1 no such ref; 2 GitHub did not
 # answer; 3 the local clock is off from the server by more than a quarter of the TTL ("clock" on stderr).
 lease_read() {
@@ -52,12 +61,7 @@ lease_read() {
   LEASE_SHA="" LEASE_JSON="" LEASE_SLUG=$(repo_slug)
   lease_api GET "repos/$LEASE_SLUG/git/ref/$ref" || { echo "lease: GitHub did not answer" >&2; return 2; }
   [ -n "$LEASE_DATE" ] || { echo "lease: no Date header in the answer" >&2; return 2; }
-  offset=$((LEASE_DATE - $(lease_local_now)))
-  LEASE_NOW=$LEASE_DATE
-  if [ "${offset#-}" -gt $(($(lease_ttl) / 4)) ]; then
-    echo "lease: clock is ${offset}s off from GitHub; nothing is claimed (clock)" >&2
-    return 3
-  fi
+  lease_skew_ok || return 3
   [ "$LEASE_STATUS" != 404 ] || return 1
   lease_ok || { echo "lease: HTTP $LEASE_STATUS reading $ref" >&2; return 2; }
   LEASE_SHA=$(jq -r '.object.sha' <<<"$LEASE_BODY")
@@ -150,4 +154,30 @@ lease_takeovers() {
     sha=$(jq -r '.parents[0].sha // empty' <<<"$LEASE_BODY")
   done
   echo "$n"
+}
+
+# The leases of the tickets (`ticket-<n>` refs), one read of the list and one of each commit: prints a JSON array of
+# {name, worker, expires, renewed, reason, valid, left}. valid is not released and not expired plus the grace, in server time;
+# left the seconds to `expires`. lease_list <numbers> keeps the tickets of that space-separated list (all of them when empty).
+# 0 listed; 2 GitHub did not answer; 3 the local clock is off ("clock" on stderr).
+lease_list() {
+  local want=" $* " name sha n now out="[]" msg
+  LEASE_SLUG=$(repo_slug)
+  lease_api GET "repos/$LEASE_SLUG/git/matching-refs/senior-mode/leases/ticket-" && [ -n "$LEASE_DATE" ] || { echo "lease: GitHub did not answer" >&2; return 2; }
+  lease_skew_ok || return 3
+  now=$LEASE_NOW
+  if [ "$LEASE_STATUS" = 404 ]; then echo '[]'; return 0; fi
+  lease_ok || { echo "lease: HTTP $LEASE_STATUS listing the leases" >&2; return 2; }
+  while IFS=$'\t' read -r name sha; do
+    [ -n "$name" ] || continue
+    n=${name#ticket-}
+    [ "$want" = "  " ] || [[ $want == *" $n "* ]] || continue
+    lease_api GET "repos/$LEASE_SLUG/git/commits/$sha" && lease_ok || { echo "lease: cannot read the lease commit of $name" >&2; return 2; }
+    msg=$(jq -r '.message' <<<"$LEASE_BODY")
+    jq -e . >/dev/null 2>&1 <<<"$msg" || continue
+    out=$(jq -c --arg n "$name" --argjson now "$now" --argjson g "$LEASE_GRACE" \
+      '. + {name: $n, valid: (.reason != "release" and $now <= .expires + $g), left: (.expires - $now)}' <<<"$msg" |
+      jq -sc --argjson o "$out" '$o + .')
+  done < <(jq -r '.[] | "\(.ref | ltrimstr("refs/senior-mode/leases/"))\t\(.object.sha)"' <<<"$LEASE_BODY")
+  echo "$out"
 }

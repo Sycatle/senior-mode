@@ -221,6 +221,8 @@ serve_done() {
   # Every ticket of a batch is done with its one pull request (the lead's <n>.batch).
   for m in $(serve_batch "$t"); do
     RUN_MERGED+=("#$m ${RUN_TITLE[$m]:-} (pull request #$pr)$note")
+    # The lease goes before the Status: a serve killed between the two leaves a merged ticket, which the next poll sets Done.
+    serve_lease_free "$m" || true
     if (item_set "$m" Status Done) >/dev/null; then
       cycle_end "$m"
     else

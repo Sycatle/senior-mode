@@ -127,6 +127,8 @@ done
 . "$LIB/serve-launch.sh"
 # shellcheck source=lib/serve-bands.sh
 . "$LIB/serve-bands.sh"
+# shellcheck source=lib/serve-lease.sh
+. "$LIB/serve-lease.sh"
 # shellcheck source=lib/serve-sandbox.sh
 . "$LIB/serve-sandbox.sh"
 # shellcheck source=lib/serve-session.sh

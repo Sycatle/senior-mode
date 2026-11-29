@@ -9,13 +9,17 @@ failures=0
 
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
-mkdir -p "$work/stub" "$work/fix"
+mkdir -p "$work/stub" "$work/fix" "$work/lease-server/refs" "$work/lease-server/obj"
+# The leases are refs of the git database: lib/gh-git-stub.sh is that server, called for every `api -i -X <method> repos/.../git/...`.
+cp "$(dirname "$0")/lib/gh-git-stub.sh" "$work/gh-git"
 cat >"$work/stub/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_LOG"
 [ -z "${GH_FAIL:-}" ] || { echo "HTTP 401: bad credentials" >&2; exit 1; }
 [ -z "${GH_FAIL_ON:-}" ] || [[ "$*" != "$GH_FAIL_ON"* ]] || { echo "HTTP 403: forbidden" >&2; exit 1; }
 case "$*" in
+  "api -i -X "*) exec "$GH_GIT_STUB" "$@" ;;
+  "api repos/acme/app/issues/"*"/labels"*) exit 0 ;;
   "project item-add"*) sed -E 's#.*/issues/([0-9]+).*#ITEM_\1#' <<<"$*"; exit 0 ;;
   "project item-edit"*) exit 0 ;;
   "pr close"* | "issue comment"* | "api -X DELETE"*) exit 0 ;;
@@ -72,6 +76,7 @@ fi
 cat "$FIX/page-$after.json"
 STUB
 chmod +x "$work/stub/gh"
+export GH_GIT_STUB="$work/gh-git" GH_SERVER="$work/lease-server"
 export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" FIX="$work/fix" SENIOR_MODE_RETRY_DELAY=0 XDG_DATA_HOME="$work/xdg"
 
 repo="$work/repo"
@@ -527,7 +532,7 @@ git -C "$repo" worktree add -q -b feat/17-thing "$wt17"
 
 # status --json: everything from one call.
 run status --json || fail "status --json failed: $(cat "$work/err")"
-[ "$(calls)" -eq 2 ] || fail "status makes $(calls) gh calls, wanted 2 (the board, the hierarchy)"
+[ "$(calls)" -eq 3 ] || fail "status makes $(calls) gh calls, wanted 3 (the board, the hierarchy, the leases)"
 [ "$(jq -rs '.[0].variables.repo' "$FIX/bodies")" = true ] || fail "status does not ask for repository facts"
 [ "$(json '.done | map(.number)')" = "[5]" ] || fail "done since the default 7 days: $(json .done)"
 [ "$(json '.mergedPullRequests')" = 2 ] || fail "merged count: $(json .mergedPullRequests)"
@@ -741,7 +746,7 @@ jq -c --argjson prs "$extra_prs" --argjson br "$extra_branches" --arg old "$old3
     + [($i27 | .content.updatedAt = $old), ($i28 | .content.updatedAt = $recent),
        ($i35 | .content.updatedAt = $old | .updatedAt = $recent)])' "$FIX/page-first.keep" >"$FIX/page-first.json"
 run status --json --since 7d || fail "status --json with hygiene failed: $(cat "$work/err")"
-[ "$(calls)" -eq 2 ] || fail "hygiene makes status take $(calls) gh calls, wanted 2"
+[ "$(calls)" -eq 3 ] || fail "hygiene makes status take $(calls) gh calls, wanted 3"
 [ "$(json '.hygiene.stale | map(.number)')" = "[50,53]" ] || fail "stale: $(json .hygiene.stale)"
 [ "$(json '.hygiene.stale[0].days')" = 20 ] || fail "stale days: $(json .hygiene.stale)"
 want='["staging","chore/60-lost","feat/61-wip","fix/70-a#b","fix/71-100%","feat/80-fresh","feat/81-moved","chore/90-ruleset","feat/27-pushed"]'
@@ -856,7 +861,7 @@ echo '{"data": {"repository": {"branches": {"pageInfo": {"hasNextPage": false, "
   {"name": "chore/70-late", "associatedPullRequests": {"totalCount": 0}}, {"name": "feat/17-late", "associatedPullRequests": {"totalCount": 1}},
   {"name": "feat/29-late", "associatedPullRequests": {"totalCount": 0}}]}}}}' >"$FIX/more-branches.json"
 run status --json --since 7d || fail "status --json with two pages of branches failed: $(cat "$work/err")"
-[ "$(calls)" -eq 3 ] || fail "two pages of branches took $(calls) calls"
+[ "$(calls)" -eq 4 ] || fail "two pages of branches took $(calls) calls, wanted 4 (the board, a page of branches, the hierarchy, the leases)"
 [ "$(json '.hygiene.branches | map(.name) | index("chore/70-late") != null and index("feat/17-late") == null')" = true ] ||
   fail "branch past the first page: $(json '.hygiene.branches | map(.name)')"
 [ "$(json '.hygiene.orphans | map(.number)')" = "[21]" ] || fail "a ticket with a branch on page 2 is an orphan: $(json .hygiene.orphans)"
@@ -1157,6 +1162,38 @@ grep -qx 'Deliver interactively (1)' "$work/out" || fail "plain status lacks the
 cp "$FIX/page-first.keep" "$FIX/page-first.json"
 run status --json || fail "status --json failed: $(cat "$work/err")"
 [ "$(json 'has("interactive")')" = false ] || fail "status has an interactive key with no such ticket"
+
+# The leases (#767): two held, A on #17 and B on #10; each is listed with its worker and its time left. #17 carries worker:A already,
+# #10 lacks worker:B (added), #11 carries worker:C with no lease (removed). A released lease is not listed.
+lease_as() {
+  local w=$1
+  shift
+  (cd "$repo" && SENIOR_MODE_WORKER=$w bash -c '. "$1/common.sh"; . "$1/lease.sh"; shift; "$@"' _ "$(dirname "$cli")/lib" "$@")
+}
+lease_as A lease_claim ticket-17 >/dev/null || fail "leases: A could not claim #17"
+lease_as B lease_claim ticket-10 >/dev/null || fail "leases: B could not claim #10"
+jq -c '.data.node.items.nodes |= map(if .content.number == 17 then .content.labels.nodes += [{name: "worker:A"}]
+  elif .content.number == 11 then .content.labels.nodes += [{name: "worker:C"}] else . end)' "$FIX/page-first.keep" >"$FIX/page-first.json"
+run status --json || fail "status --json with leases failed: $(cat "$work/err")"
+[ "$(json '[.leases[] | [.ticket, .worker, .valid]] | sort')" = '[[10,"B",true],[17,"A",true]]' ] || fail "leases: $(json .leases)"
+[ "$(json '[.leases[].left] | all(. > 500 and . <= 600)')" = true ] || fail "leases: the time left is not about the TTL: $(json .leases)"
+[ "$(json '[.leases[] | .expires > 0] | all')" = true ] || fail "leases: no expiry: $(json .leases)"
+[ "$(json '[.leaseLabels[] | [.ticket, .label, .action]] | sort')" = '[[10,"worker:B","added"],[11,"worker:C","removed"]]' ] || fail "lease labels: $(json .leaseLabels)"
+grep -q 'api repos/acme/app/issues/10/labels -f labels\[\]=worker:B' "$GH_LOG" || fail "leases: worker:B was not added to #10: $(grep labels "$GH_LOG")"
+grep -q 'api repos/acme/app/issues/11/labels/worker%3AC -X DELETE' "$GH_LOG" || fail "leases: worker:C was not removed from #11: $(grep labels "$GH_LOG")"
+grep -q 'issues/17/labels' "$GH_LOG" && fail "leases: the right label of #17 was touched: $(grep labels "$GH_LOG")"
+run status || fail "status with leases failed: $(cat "$work/err")"
+grep -qx 'Leases (2)' "$work/out" || fail "leases: no Leases section: $(cat "$work/out")"
+grep -qE '^  #17 A, expires in [0-9]+m$' "$work/out" || fail "leases: #17 is not listed with its worker and expiry: $(cat "$work/out")"
+grep -qE '^  #10 B, expires in [0-9]+m$' "$work/out" || fail "leases: #10 is not listed with its worker and expiry: $(cat "$work/out")"
+grep -qx '  label worker:B added on #10' "$work/out" || fail "leases: the repair is not said: $(cat "$work/out")"
+lease_as A lease_release ticket-17 || fail "leases: A could not release #17"
+run status --json || fail "status --json after a release failed: $(cat "$work/err")"
+[ "$(json '[.leases[].ticket]')" = '[10]' ] || fail "leases: a released lease is listed: $(json .leases)"
+[ "$(json '[.leaseLabels[] | [.ticket, .action]] | sort')" = '[[10,"added"],[11,"removed"],[17,"removed"]]' ] || fail "lease labels after the release: $(json .leaseLabels)"
+cp "$FIX/page-first.keep" "$FIX/page-first.json"
+run status --json || fail "status --json with no label failed: $(cat "$work/err")"
+[ "$(json '[.leaseLabels[] | .ticket]')" = '[10]' ] || fail "lease labels with the board as it was: $(json .leaseLabels)"
 
 # #824: a section file alone adds its key to --json and its line to the text, at its order (here between Next Ready and Release).
 cp -r "$(dirname "$cli")" "$work/bin"

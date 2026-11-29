@@ -12,7 +12,9 @@ failures=0
 
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
-mkdir -p "$work/stub" "$work/fix" "$work/home"
+mkdir -p "$work/stub" "$work/fix" "$work/home" "$work/lease-server/refs" "$work/lease-server/obj"
+# The leases are refs of the git database: lib/gh-git-stub.sh is that server (see lib/serve-fixture.sh).
+cp "$(dirname "$0")/lib/gh-git-stub.sh" "$work/gh-git"
 cat >"$work/stub/gh" <<'STUB'
 #!/usr/bin/env bash
 shopt -s extglob
@@ -22,6 +24,7 @@ jqf="" prev=""
 for a in "$@"; do [ "$prev" = --jq ] && jqf=$a; prev=$a; done
 respond() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "$*" in
+  "api -i -X "*) exec "$work_git_stub" "$@" ;;
   "api graphql --input -")
     cat >"$FIX/graphql-in"
     if grep -q createProjectV2StatusUpdate "$FIX/graphql-in"; then
@@ -206,6 +209,7 @@ cat >"$work/stub/loginctl" <<'STUB'
 echo "Linger=$(cat "$FIX/linger")"
 STUB
 chmod +x "$work/stub/"*
+export work_git_stub="$work/gh-git" GH_SERVER="$work/lease-server"
 export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" CLAUDE_LOG="$work/claude.log" SYS_LOG="$work/sys.log" CURL_LOG="$work/curl.log" FIX="$work/fix" \
   SENIOR_MODE_RETRY_DELAY=0 XDG_DATA_HOME="$work/xdg" SENIOR_MODE_POLL=0.1 CLAUDE_CONFIG_DIR="$work/claude-home" \
   SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_MANAGED_SETTINGS="$work/managed-settings.json" XDG_CONFIG_HOME="$work/cfg" USER=tester \

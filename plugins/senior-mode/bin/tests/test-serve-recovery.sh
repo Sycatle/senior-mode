@@ -188,7 +188,7 @@ git -C "$work/wt102" rev-parse --absolute-git-dir | { read -r gd; echo 102 >"$gd
 once || fail "AF3: serve failed: $(cat "$work/out")"
 grep -q 'issues/102' "$GH_LOG" || fail "AF3: #102 (worktree with the marker, no serve dir) not recovered: $(cat "$GH_LOG")"
 [ "$(grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG")" = 1 ] || fail "AF3: not exactly #102 set Ready: $(grep item-edit "$GH_LOG")"
-grep -q 'issues/103/' "$GH_LOG" && fail "AF3: #103, In review, was touched: $(cat "$GH_LOG")"
+grep 'issues/103/' "$GH_LOG" | grep -vq worker && fail "AF3: #103, In review, was touched: $(cat "$GH_LOG")"
 git -C "$repo" worktree remove --force "$work/wt102" 2>/dev/null
 git -C "$repo" branch -D feat/102-x >/dev/null 2>&1
 

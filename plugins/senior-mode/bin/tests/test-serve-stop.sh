@@ -88,7 +88,7 @@ read -r -a pids <"$FIX/pids-52"
 for p in "${pids[@]}"; do
   ! kill -0 "$p" 2>/dev/null || fail "G: the session is still running after the grace (pid $p)"
 done
-grep -q 'issues/52/labels' "$GH_LOG" || fail "G: no needs-human on the ticket killed at the end of the grace: $(cat "$GH_LOG")"
+grep -q 'issues/52/labels.*needs-human' "$GH_LOG" || fail "G: no needs-human on the ticket killed at the end of the grace: $(cat "$GH_LOG")"
 grep -q '^app-52 opus' "$CLAUDE_LOG" && fail "G: retried on Opus while stopping"
 
 # H: install and uninstall of the systemd user unit.
@@ -213,7 +213,7 @@ once || fail "AG: serve failed: $(cat "$work/out")"
 grep -q '#110: the session is stopped, hung at startup' "$work/out" || fail "AG: the stop is not said: $(cat "$work/out")"
 read -r -a pids <"$FIX/pids-110"
 for p in "${pids[@]}"; do ! kill -0 "$p" 2>/dev/null || fail "AG: the hung session is still running (pid $p)"; done
-grep -q 'issues/110/labels' "$GH_LOG" && fail "AG: the first stop is needs-human: $(cat "$GH_LOG")"
+grep -q 'issues/110/labels.*needs-human' "$GH_LOG" && fail "AG: the first stop is needs-human: $(cat "$GH_LOG")"
 grep -q 'item-edit.*--single-select-option-id o1' "$GH_LOG" || fail "AG: the ticket is not back to Ready: $(grep item-edit "$GH_LOG")"
 [ "$(cat "$state/110.resumed")" = 1 ] || fail "AG: the stop is not counted: $(cat "$state/110.resumed" 2>&1)"
 grep -q 'was stopped' "$state/110.prompt" || fail "AG: the resumed session is not told: $(cat "$state/110.prompt")"

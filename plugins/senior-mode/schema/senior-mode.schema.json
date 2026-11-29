@@ -597,6 +597,8 @@
         "backoffMax": { "type": "integer", "minimum": 1 },
         "callTimeout": { "type": "integer", "minimum": 1, "description": "Seconds a gh call of serve may take." },
         "unknownBackoffMax": { "type": "integer", "minimum": 1, "description": "Minutes, the longest wait before serve retries a ticket whose session ended on an unknown environment failure (1, 2, 4... minutes)." },
+        "worker": { "type": "string", "description": "The name of this machine's serve among the workers that share a board (spec 327, section 8): it holds the ticket leases and names the label worker:<name>. Default: the hostname." },
+        "leaseTtl": { "type": "integer", "minimum": 1, "description": "Seconds a ticket lease lasts. serve refuses to start when it is under three serve.interval." },
         "pendingReviewHours": { "type": "integer", "minimum": 1, "description": "Hours after which a pull request behind its base, whose review is pending for a human merge, gets a fresh review." },
         "unknownMaxAttempts": { "type": "integer", "minimum": 1, "description": "Launches of a ticket that ends on an unknown environment failure, with nothing changed, before it is needs-human." },
         "dependabot": {

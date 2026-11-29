@@ -41,7 +41,7 @@ grep -q '#120: the session is stopped, stuck: the same error 3 times' "$work/out
 grep -q 'enoent: no such file' "$work/out" || fail "SK1: the error is not named: $(cat "$work/out")"
 read -r -a pids <"$FIX/pids-120"
 for p in "${pids[@]}"; do ! kill -0 "$p" 2>/dev/null || fail "SK1: the stuck session is still running (pid $p)"; done
-grep -q 'issues/120/labels' "$GH_LOG" && fail "SK1: the first stop is needs-human: $(cat "$GH_LOG")"
+grep -q 'issues/120/labels.*needs-human' "$GH_LOG" && fail "SK1: the first stop is needs-human: $(cat "$GH_LOG")"
 grep -q 'item-edit.*--single-select-option-id o1' "$GH_LOG" || fail "SK1: the ticket is not back to Ready: $(grep item-edit "$GH_LOG")"
 [ "$(cat "$state/120.resumed")" = 1 ] || fail "SK1: the stop is not counted: $(cat "$state/120.resumed" 2>&1)"
 grep -q 'was stopped' "$state/120.prompt" || fail "SK1: the resumed session is not told: $(cat "$state/120.prompt")"

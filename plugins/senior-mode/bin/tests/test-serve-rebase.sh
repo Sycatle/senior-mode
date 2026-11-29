@@ -126,8 +126,8 @@ session 80-opus-integrator "failed: the two sides disagree"
 fresh
 once || fail "Y: serve failed: $(cat "$work/out")"
 [ ! -f "$FIX/closed-180" ] || fail "Y: closed a pull request the integrator did not resolve"
-grep -q 'issues/180/labels' "$GH_LOG" || fail "Y: unresolved but not needs-human: $(grep issues "$GH_LOG")"
-grep -q 'issues/80/labels' "$GH_LOG" || fail "Y: unresolved but not needs-human: $(grep issues "$GH_LOG")"
+grep -q 'issues/180/labels.*needs-human' "$GH_LOG" || fail "Y: unresolved but not needs-human: $(grep issues "$GH_LOG")"
+grep -q 'issues/80/labels.*needs-human' "$GH_LOG" || fail "Y: unresolved but not needs-human: $(grep issues "$GH_LOG")"
 grep -q 'Waiting for a human.*#180' "$work/out" || fail "Y: not reported: $(cat "$work/out")"
 # A conflict found by the server's rebase is the same.
 prs_reset
@@ -145,7 +145,7 @@ green "$sha82"
 fresh
 once || fail "Y: serve failed: $(cat "$work/out")"
 [ ! -s "$CLAUDE_LOG" ] || fail "Y: a third resolution started: $(cat "$CLAUDE_LOG")"
-grep -q 'issues/182/labels' "$GH_LOG" || fail "Y: a third conflict is not needs-human"
+grep -q 'issues/182/labels.*needs-human' "$GH_LOG" || fail "Y: a third conflict is not needs-human"
 # An integrator writes in its ticket's files: a Ready ticket whose Paths overlap waits for it (#426); a disjoint one runs.
 config '{"parallel": 3}'
 boardx "84:In review:S:P1 next" "85:Ready:S:P1 next" "86:Ready:S:P1 next"
@@ -214,7 +214,7 @@ git -C "$repo" ls-remote --exit-code -q origin refs/heads/feat/83-x-r3 >/dev/nul
 git -C "$repo" merge-base --is-ancestor origin/main origin/feat/83-x-r3 || fail "YR: feat/83-x-r3 is not on main"
 [ -f "$FIX/closed-283" ] || fail "YR: the old pull request is not closed"
 grep -q 'rebased by serve' "$work/out" || fail "YR: not said: $(cat "$work/out")"
-grep -q 'issues/283/labels\|issues/83/labels' "$GH_LOG" && fail "YR: a clean rebase got needs-human: $(cat "$work/out")"
+grep -q 'issues/283/labels.*needs-human\|issues/83/labels.*needs-human' "$GH_LOG" && fail "YR: a clean rebase got needs-human: $(cat "$work/out")"
 # A conflict: the rebase is left stopped for the integrator, which is told the files.
 boardx "78:In review:S:P1 next"
 prs_reset
@@ -247,7 +247,7 @@ once || fail "YR: serve failed: $(cat "$work/out")"
 grep -q '#79: the session could not write a file the sandbox keeps read-only' "$work/out" || fail "YR: not read as the read-only file: $(cat "$work/out")"
 [ ! -s "$state/held" ] || fail "YR: launches are held: $(cat "$state/held")"
 grep -q 'item-edit.*--single-select-option-id o3' "$GH_LOG" || fail "YR: #79 not In review: $(grep item-edit "$GH_LOG")"
-grep -q 'issues/79/labels' "$GH_LOG" && fail "YR: #79 got needs-human: $(cat "$work/out")"
+grep -q 'issues/79/labels.*needs-human' "$GH_LOG" && fail "YR: #79 got needs-human: $(cat "$work/out")"
 git -C "$repo" rm -q .claude/settings.json clash.txt && main_commit "chore: drop the YR files"
 fi
 

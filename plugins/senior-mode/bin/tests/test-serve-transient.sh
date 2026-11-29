@@ -22,7 +22,7 @@ for msg in "Claude Code is still loading your organization's settings. Your orga
   grep -q '^app-70 opus' "$CLAUDE_LOG" && fail "AA: escalated to Opus after a transient end ($msg)"
   [ ! -e "$state/70.json" ] || fail "AA: an outcome was recorded for a transient end: $(cat "$state/70.json")"
   [ ! -e "$state/paused" ] || fail "AA: a transient end counted as a failure ($msg)"
-  grep -q 'issues/70/' "$GH_LOG" && fail "AA: a transient end made the ticket needs-human"
+  grep 'issues/70/' "$GH_LOG" | grep -vq worker && fail "AA: a transient end made the ticket needs-human"
   grep -q 'transient error' "$work/out" || fail "AA: not said ($msg): $(cat "$work/out")"
   [ "$(cat "$state/70.retry" 2>/dev/null)" = 1800000030 ] || fail "AA: no backoff of 30s: $(cat "$state/70.retry" 2>&1)"
   [ "$(cat "$state/70.model" 2>/dev/null)" = sonnet ] || fail "AA: the model is not kept"
@@ -60,7 +60,7 @@ for k in 9 10 11 12; do
   SENIOR_MODE_NOW=1800000000 once || fail "AA: serve failed: $(cat "$work/out")"
   grep -q '^app-70 opus' "$CLAUDE_LOG" && fail "AA: transient end $k escalated: $(cat "$CLAUDE_LOG")"
   [ ! -e "$state/paused" ] && [ ! -e "$state/70.json" ] || fail "AA: transient end $k counted as a failure"
-  grep -q 'issues/70/' "$GH_LOG" && fail "AA: transient end $k made the ticket needs-human"
+  grep 'issues/70/' "$GH_LOG" | grep -vq worker && fail "AA: transient end $k made the ticket needs-human"
   [ "$(cat "$state/70.transient")" = "$k" ] || fail "AA: end $k not counted: $(cat "$state/70.transient" 2>&1)"
   want=$((k < 6 ? 30 * (1 << (k - 1)) : 900))
   [ "$(cat "$state/70.retry" 2>/dev/null)" = $((1800000000 + want)) ] || fail "AA: end $k not retried in ${want}s: $(cat "$state/70.retry" 2>&1)"
@@ -89,7 +89,7 @@ SENIOR_MODE_NOW=1800000000 once || fail "AD: serve failed: $(cat "$work/out")"
 grep -q 'leaving its exit code' "$work/out" && fail "AD: an API error was read as a vanished session: $(cat "$work/out")"
 [ -s "$state/90.apierror" ] && [ "$(cat "$state/90.transient" 2>/dev/null)" = 1 ] || fail "AD: not a transient end: $(ls "$state")"
 [ ! -e "$state/90.json" ] && [ ! -e "$state/paused" ] || fail "AD: counted as a failure"
-grep -q 'issues/90/' "$GH_LOG" && fail "AD: the first end made the ticket needs-human"
+grep 'issues/90/' "$GH_LOG" | grep -vq worker && fail "AD: the first end made the ticket needs-human"
 grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 1 || fail "AD: #90 not back to Ready: $(grep item-edit "$GH_LOG")"
 SENIOR_MODE_NOW=1800000100 once || fail "AD: serve failed: $(cat "$work/out")"
 started 90 || fail "AD: not relaunched: $(cat "$work/out")"
@@ -107,7 +107,7 @@ session 91-sonnet delivered pr
 SENIOR_MODE_NOW=1800000100 once || fail "AD: serve failed: $(cat "$work/out")"
 outcome_of 91 delivered AD
 [ ! -e "$state/91.apierror" ] || fail "AD: a delivery kept the API error count"
-grep -q 'issues/91/' "$GH_LOG" && fail "AD: a recovered ticket got needs-human"
+grep 'issues/91/' "$GH_LOG" | grep -vq worker && fail "AD: a recovered ticket got needs-human"
 # A batch that ends this way: every ticket goes back to Ready together, none is failed.
 saved_fields=$fields
 fields=$(jq '. + {Paths: {id: "F_PA"}}' <<<"$fields")
@@ -120,7 +120,7 @@ fresh
 SENIOR_MODE_NOW=1800000000 once || fail "AD: serve failed: $(cat "$work/out")"
 [ -s "$state/92.apierror" ] || fail "AD: the batch end is not an API error: $(cat "$work/out")"
 [ ! -e "$state/92.json" ] && [ ! -e "$state/93.json" ] || fail "AD: a ticket of the batch was marked failed"
-grep -q 'issues/9[23]/' "$GH_LOG" && fail "AD: a ticket of the batch got needs-human at the first end"
+grep -q 'issues/9[23]/.*\(needs-human\|comments\)' "$GH_LOG" && fail "AD: a ticket of the batch got needs-human at the first end"
 grep -c 'item-edit.*--single-select-option-id o1' "$GH_LOG" | grep -qx 2 || fail "AD: the batch is not back to Ready: $(grep item-edit "$GH_LOG")"
 SENIOR_MODE_NOW=1800000100 once || fail "AD: serve failed: $(cat "$work/out")"
 for n in 92 93; do
@@ -153,7 +153,7 @@ rm -f "$FIX/claude-80-sonnet"
 fresh
 SENIOR_MODE_NOW=1800000000 once || fail "AA: serve failed: $(cat "$work/out")"
 [ "$(cat "$state/80.transient" 2>/dev/null)" = 1 ] || fail "AA: a session with no output at startup is not a transient end: $(cat "$work/out")"
-{ [ ! -e "$state/80.json" ] && ! grep -q 'issues/80/' "$GH_LOG"; } || fail "AA: a session with no output at startup counted as a failure"
+{ [ ! -e "$state/80.json" ] && ! { grep 'issues/80/' "$GH_LOG" | grep -vq worker; }; } || fail "AA: a session with no output at startup counted as a failure"
 fi
 
 [ "$failures" -eq 0 ] && echo "serve transient: all cases pass"

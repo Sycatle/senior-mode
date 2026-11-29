@@ -1086,6 +1086,17 @@ an existing file.
 
 When the seven-day window is 15 points or more over the share of the week elapsed, the target is halved. A signal older than 15 minutes while sessions run is ignored and said once. With no usable signal `serve` keeps the reactive hold on the usage limit a session met, never exceeds `autonomy.parallel`, and logs "no usage signal" once an hour. `senior-mode status` prints the band, the window, the target and the reset time; the daily digest repeats it. The thresholds are first guesses that the proof of [#158](https://github.com/Sycatle/senior-mode/issues/158) measures.
 
+### The cost ledger
+
+`serve` keeps `ledger-YYYY-MM` in its directory: one JSON line per session, `{session, ticket, role, model, started, ended, input,
+output, cacheCreate, cacheRead, usd, source}` (times in epoch seconds), appended when the session ends. `source` is `result` (the
+`usage` and `total_cost_usd` that `claude` printed; `usd` is `null` when it reported no cost, and under a subscription it is the
+API-equivalent cost) or `transcript` (the usage records of the session's transcript, summed once per message, with `usd` `null`:
+the session was killed, timed out or was stopped by the watchdog, and left no result). A session id appears once: at every poll
+`serve` also reads the run files again, so a crash or a stop loses no line and a second reading adds none, and the ledger deleted
+is rebuilt from the sessions whose files are still there (the last session of each ticket). `usage.jsonl`, which `retro` reads,
+is unchanged. The functions `ledger_running`, `ledger_sum` of `lib/ledger.sh` read it back for the budgets of the epic #328.
+
 ### Hygiene
 
 `senior-mode clean [--dry-run] [--days N]` removes what is finished, so worktrees and branches do not

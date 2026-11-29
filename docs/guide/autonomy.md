@@ -722,7 +722,7 @@ command, not a model, applies these bounds:
 
 ### Ready by rule
 
-`senior-mode ready [--pr <n> | --milestone <m>... | --optin | <n>...] [--dry-run]` takes the human out of the step between framing and delivery
+`senior-mode ready [--pr <n> | --touched <n> | --milestone <m>... | --optin | <n>...] [--dry-run]` takes the human out of the step between framing and delivery
 (`serve` runs `ready --pr <n>` at each poll for the framing pull requests merged since the last poll, then `ready` for the tickets agents filed, then `ready --optin` for the tickets a person opted in; the time of the last poll that went well is kept in `.git/senior-mode/serve/ready-last`). It looks at Backlog tickets that are open, [trusted](#untrusted-external-input) and have
 neither `needs-human` nor `needs-info`: with `--pr`, the tickets named (`#n`) in the body of the merged
 framing pull request `n` (its branch must be `docs/...`); without it, the tickets an agent filed, that is

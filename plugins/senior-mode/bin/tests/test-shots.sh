@@ -278,4 +278,69 @@ jq -e 'has("ui") | not' "$work/crate/.claude/senior-mode.json" >/dev/null || fai
 echo '{"ui": {"paths": "components/**"}}' >"$work/own/.claude/senior-mode.json"
 ! (cd "$work/own" && "$cli" config validate) >"$work/out" 2>&1 || fail "F: ui.paths as a string validates"
 
+# I: the browser agent (#794): its frontmatter, what its text says, the team check, the guide.
+plugin=$(cd "$(dirname "$cli")/.." && pwd)
+root=$(cd "$plugin/../.." && pwd)
+agent=$plugin/agents/browser.md
+fm() { awk 'NR == 1 && /^---$/ { f = 1; next } f && /^---$/ { exit } f' "$agent"; }
+[ -f "$agent" ] || fail "I: no $agent"
+fm | grep -qx 'name: browser' || fail "I: the frontmatter has no name: browser"
+fm | grep -qx 'tools: Bash, Read' || fail "I: the tools are not exactly Bash, Read: $(fm | grep '^tools')"
+fm | grep -qE '^(description|model|maxTurns): .' || fail "I: description, model or maxTurns missing"
+[ "$(fm | grep -cE '^(description|model|maxTurns): .')" = 3 ] || fail "I: description, model and maxTurns are not all set"
+agent_says() { grep -qiE -- "$2" "$agent" || fail "I: the agent text does not $1 (/$2/)"; }
+agent_says "name the command" 'senior-mode shots <pr>'
+agent_says "say to read the failure output" 'read.*(failure|output|error)'
+agent_says "name shots.json" 'shots\.json'
+agent_says "say to retry once" 'retry once'
+agent_says "say to report the reason" 'report.*reason'
+agent_says "say never to edit code" 'never (edit|change|modify).*(code|file)'
+agent_says "name SENIOR_MODE_SHOTS_DIR" 'SENIOR_MODE_SHOTS_DIR'
+agent_says "mention the journey screenshots" 'journey'
+(cd "$root" && .github/scripts/agent-team.sh) >"$work/out" 2>&1 || fail "I: agent-team.sh: $(cat "$work/out")"
+grep -qE '^## `browser`' "$root/docs/guide/agents.md" || fail "I: no ## \`browser\` section in docs/guide/agents.md"
+(cd "$root" && .github/scripts/docs-drift.sh) >"$work/out" 2>&1 || fail "I: docs-drift.sh: $(cat "$work/out")"
+
+# J: the reviewer prompt of serve starts the browser agent for a UI pull request with no screenshots yet, for no other.
+g checkout -q -B feat/794-x main
+config "{$ok,$uipaths}"
+mkdir -p "$repo/components"
+echo x >"$repo/components/Z.tsx"
+g add -A
+g commit -q -m "feat: z"
+uisha=$(g rev-parse HEAD)
+g checkout -q -B feat/794-y main
+config "{$ok,$uipaths}"
+echo x >"$repo/src.ts"
+g add -A
+g commit -q -m "feat: s"
+plainsha=$(g rev-parse HEAD)
+assoc '[]'
+# shellcheck disable=SC2034,SC2329 # the variables and stubs are read by the sourced libraries
+rprompt() { # pr sha
+  (
+    cd "$repo" || exit 1
+    lib=$(dirname "$cli")/lib
+    for m in common config workflow state board guard shots run prompts; do
+      # shellcheck source=/dev/null
+      . "$lib/$m.sh"
+    done
+    RUN_SLUG=acme/app RUN_BASE=origin/main RUN_GLOBS='[]'
+    declare -A RUN_SIZE=([951]=M) RUN_BATCH=()
+    item_get() { :; }
+    gh_retry() { if [ "$1 $2" = "api graphql" ]; then gh "$@"; else echo src/app.ts; fi; }
+    serve_review_prompt 951 t "$1" "$2" sonnet
+  )
+}
+rm -rf "$repo/.git/senior-mode/shots"
+rprompt 7 "$uisha" >"$work/prompt" 2>&1
+grep -q 'start the `browser` agent' "$work/prompt" || fail "J: a UI pull request with no screenshots: no browser agent in the prompt: $(cat "$work/prompt")"
+grep -q 'senior-mode shots 7' "$work/prompt" || fail "J: the prompt does not name senior-mode shots 7"
+rprompt 8 "$plainsha" >"$work/prompt" 2>&1
+grep -q 'browser' "$work/prompt" && fail "J: a pull request that is not UI starts the browser agent"
+mkdir -p "$repo/.git/senior-mode/shots/pr-9"
+echo '[]' >"$repo/.git/senior-mode/shots/pr-9/shots.json"
+rprompt 9 "$uisha" >"$work/prompt" 2>&1
+grep -q 'browser' "$work/prompt" && fail "J: a UI pull request that has its screenshots starts the browser agent"
+
 [ "$failures" -eq 0 ] && echo "ok" || exit 1

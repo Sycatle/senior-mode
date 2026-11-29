@@ -154,6 +154,8 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `notify.digestAt` | `""` | A time of day (`HH:MM`, the local time of the machine that runs `serve`). Once it has passed, `serve` sends one digest a day to the webhook (`notify.webhook` or `SENIOR_MODE_NOTIFY_WEBHOOK`) as a JSON `POST` `{event: "digest", repo, number: null, url: null, reason, digest}`: `reason` is the text, `digest` its facts for the last 24 hours (pull requests merged, tickets done, what waits for a human, tokens and their estimated cost, work in progress and board drift). Nothing is sent when nothing was merged or closed and no token was used, or when there is no webhook; off when empty |
 | `notify.batchMinutes` | `60` | Under `serve`, how long the webhook waits to gather the `needs-human` questions into one `decisions` notification (at most one per window); `0` sends them at each poll. `failed`, `breaker` and `environment` alerts are never delayed |
 | `agent.command` | `claude` | The headless CLI `run` starts for each ticket and for the docs session, on `PATH` or in `~/.local/bin`; the guards of senior-mode do not hold under another CLI until it supports them (see [Run](autonomy.md#run)) |
+| `release.summary` | `true` | Whether `senior-mode release` writes a summary a non-developer can read at the top of the GitHub release body, under `## Summary` ([`release --summary`](commands.md)); `false`: no summary and no session |
+| `release.summaryLanguage` | `en` | The language of that summary, `en` or `fr` (the deterministic check on the text is the same in both) |
 | `commit.coAuthor` | `true` | `false` makes `run` and `serve` start each claude session with `--settings '{"attribution": {"commit": ""}}'`, which ranks above the user, project and local settings: the commits of a session carry no `Co-Authored-By: Claude` trailer. It also adds a `commit trailers` step to `check`, which fails and names every commit of the branch (those the default branch lacks) whose message has a `Co-Authored-By:` line naming Claude or an `anthropic.com` address, or a `Generated with Claude Code` line |
 | `characterize.below` | `50` | The coverage percent (ratchet baseline `coverage.files`) under which an existing file counts as untested: a `refactor` branch that changes it needs a `test(<scope>): characterize <unit>` commit first (`senior-mode untested`); a feature or a bug branch does not (ADR 0034) |
 | `characterize.exempt` | `[]` | Globs of files that need no characterization commit, on top of docs, tests, generated files, types and constants |
@@ -1023,6 +1025,9 @@ senior-mode release
 This runs release-please 17.11.2 through `npx` (Node 22 or later) with your `gh` token. It tags and
 publishes a merged release pull request, then opens or updates the next one. Versions and
 `CHANGELOG.md` come from your Conventional Commits ([ADR 0005](../adr/0005-rebase-and-release-please.md)).
+
+Each release published this way also gets a plain-language summary at the top of its GitHub release body (`release.summary`,
+`release.summaryLanguage`), and `senior-mode release --summary [<tag>]` writes it for a release made by hand.
 
 ### In `actions` mode
 

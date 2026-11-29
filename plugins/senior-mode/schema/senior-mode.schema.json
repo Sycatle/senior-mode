@@ -609,6 +609,14 @@
       "additionalProperties": false,
       "properties": { "command": { "type": "string", "minLength": 1 } }
     },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "boolean", "description": "Whether `release` writes a summary a non-developer can read at the top of the GitHub release body (default true)." },
+        "summaryLanguage": { "type": "string", "enum": ["en", "fr"], "description": "The language of that summary (default `en`)." }
+      }
+    },
     "commit": {
       "type": "object",
       "additionalProperties": false,

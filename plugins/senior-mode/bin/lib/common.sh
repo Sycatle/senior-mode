@@ -8,6 +8,7 @@ DEFAULTS='{
   "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60 },
   "agent": { "command": "claude" },
   "commit": { "coAuthor": true },
+  "release": { "summary": true, "summaryLanguage": "en" },
   "characterize": { "below": 50, "exempt": [] },
   "e2e": { "slots": 2 },
   "journeys": { "required": true },

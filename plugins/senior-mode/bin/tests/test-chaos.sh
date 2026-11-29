@@ -141,8 +141,9 @@ case $spec in
       wait
     fi ;;
   busy-child)
-    # Longer than the stall delay, with a child that comes and goes all along.
-    for _ in $(seq 20); do sleep 0.4 & wait $!; done ;;
+    # Longer than the stall delay, with a child that comes and goes all along and output as it works (#829: a process
+    # that only runs is stalled).
+    for i in $(seq 20); do sleep 0.4 & wait $!; echo "step $i" >&2; done ;;
 esac
 echo "feature of $n" >"feature-$n.txt"
 git add "feature-$n.txt"

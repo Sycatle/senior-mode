@@ -341,8 +341,31 @@ config_resolve() { # [--validate]
 # <git common dir>/senior-mode/config.valid.json; an invalid one (a bad key, an unknown profile, a lift without
 # its ADR) leaves the snapshot in force, with one line on stderr per distinct fault, and says so again when a valid
 # one returns. With no snapshot yet, the keys stand but the process falls back to the plugin's strict profile.
-# shellcheck disable=SC2016 # jq programs, not shell
+# SENIOR_MODE_CONFIG_MEMO (set by the tests only): a directory where each process keeps the merged config it read, under
+# the stamp of its inputs (the layer files, the refs), so that the many reads of one run cost one resolution.
 config_effective() {
+  local out root common stamp memo line
+  [ -n "${SENIOR_MODE_CONFIG_MEMO:-}" ] && out=$(git rev-parse --show-toplevel --path-format=absolute --git-common-dir 2>/dev/null) || {
+    config_effective_read
+    return
+  }
+  root=${out%%$'\n'*} common=${out#*$'\n'}
+  stamp=$(stat -c '%s %y' "$root/.claude/senior-mode.json" "${common%/*}/.claude/senior-mode.local.json" "$common/senior-mode/organization.json" 2>&1
+    git for-each-ref --format='%(refname) %(objectname)' refs/heads refs/remotes)
+  stamp="$root ${SENIOR_MODE_CONFIG_SOURCE:-}${SENIOR_MODE_RUN:-} ${stamp//$'\n'/ }"
+  memo=$SENIOR_MODE_CONFIG_MEMO/$$
+  if [ -f "$memo" ]; then
+    { IFS= read -r line && [ "$line" = "$stamp" ] && cat; } <"$memo" && return
+  fi
+  out=$(config_effective_read) || return 1
+  mkdir -p "$SENIOR_MODE_CONFIG_MEMO"
+  printf '%s\n%s\n' "$stamp" "$out" >"$memo.tmp.$BASHPID" && mv "$memo.tmp.$BASHPID" "$memo"
+  printf '%s\n' "$out"
+}
+
+# The resolution itself.
+# shellcheck disable=SC2016 # jq programs, not shell
+config_effective_read() {
   local res errors common snap marker merged commit new fp say file root cache key text
   local strict='.process = {profile: "strict", gates: ($g | map({key: ., value: true}) | from_entries)}'
   local fast='.process = {profile: "fast", gates: ($g | map({key: ., value: true}) | from_entries | .review = false)}'

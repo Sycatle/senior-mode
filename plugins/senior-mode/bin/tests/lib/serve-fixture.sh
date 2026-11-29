@@ -12,6 +12,21 @@
 # its sessions and exit; SENIOR_MODE_NOW is its clock; SENIOR_MODE_LOADAVG stands in for the load average.
 # shellcheck disable=SC2016,SC2034,SC2154 # jq programs and stub bodies; variables read by the files that source this one
 set -u
+# A file that sets groups=<n> before sourcing this one has its cases in n groups ("if want <k>; then" ... "fi"), run side
+# by side, each in its own fixture and its own process: they share nothing but the code under test. TEST_GROUP=<k> runs
+# group k alone; SENIOR_MODE_TEST_JOBS=1 runs the groups one after the other.
+want() { [ -z "${TEST_GROUP:-}" ] || [ "$TEST_GROUP" = "$1" ]; }
+if [ "${groups:-1}" -gt 1 ] && [ -z "${TEST_GROUP:-}" ] && [ "${SENIOR_MODE_TEST_JOBS:-$groups}" -gt 1 ]; then
+  outs=$(mktemp -d)
+  trap 'rm -rf "$outs"' EXIT
+  pids=()
+  for ((g = 1; g <= groups; g++)); do TEST_GROUP=$g bash "$0" >"$outs/$g" 2>&1 & pids+=($!); done
+  rc=0
+  for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+  cat "$outs"/* | grep -v 'all cases pass$'
+  [ "$rc" -ne 0 ] || grep -h 'all cases pass$' "$outs/1"
+  exit "$rc"
+fi
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -231,7 +246,7 @@ chmod +x "$work/stub/"*
 export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" CLAUDE_LOG="$work/claude.log" SYS_LOG="$work/sys.log" CURL_LOG="$work/curl.log" FIX="$work/fix" \
   SENIOR_MODE_RETRY_DELAY=0 XDG_DATA_HOME="$work/xdg" SENIOR_MODE_POLL=0.1 CLAUDE_CONFIG_DIR="$work/claude-home" \
   SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_MANAGED_SETTINGS="$work/managed-settings.json" XDG_CONFIG_HOME="$work/cfg" USER=tester \
-  SENIOR_MODE_NOW=1800000000 SENIOR_MODE_LOADAVG=0 SENIOR_MODE_DISK_FREE_MB=100000 SENIOR_MODE_DISK_FREE_FILE="$work/fix/disk-free" SENIOR_MODE_BACKOFF_JITTER=0
+  SENIOR_MODE_CONFIG_MEMO="$work/memo" SENIOR_MODE_NOW=1800000000 SENIOR_MODE_LOADAVG=0 SENIOR_MODE_DISK_FREE_MB=100000 SENIOR_MODE_DISK_FREE_FILE="$work/fix/disk-free" SENIOR_MODE_BACKOFF_JITTER=0
 mkdir -p "$CLAUDE_CONFIG_DIR"
 echo '{"enabledPlugins": {"senior-mode@senior-mode": true}}' >"$CLAUDE_CONFIG_DIR/settings.json"
 echo no >"$FIX/linger"

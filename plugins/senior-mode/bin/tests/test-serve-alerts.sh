@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: alerts and holds. The alerts and the webhook, the daily digest, the environment holds (disk, gh), the
 # unknown failures of one ticket, a red base head. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=3
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # J: alerts (#155). A failed ticket gets needs-human and a mention of the repository owner, and the webhook gets
 # {event, repo, number, url, reason}; a ticket stopped for good (timeout) is a needs-human event; the breaker
 # pause is an event without a number. A webhook that fails does not stop serve; no webhook, no curl.
@@ -115,6 +117,8 @@ rm -f "$state/digest"
 SENIOR_MODE_NOW=1800200000 once || fail "K: serve failed: $(cat "$work/out")"
 [ "$(grep -c 'createProjectV2StatusUpdate' "$FIX/status-updates")" = 2 ] || fail "K: digest posted with notify.digest false"
 
+fi
+if want 2; then
 # K2: the digest of the day through the webhook (#309). Sent once a day after notify.digestAt, with the pull requests
 # merged and the cost of the tokens; nothing without activity, before the time, without a webhook or twice a day.
 export TZ=UTC
@@ -252,6 +256,8 @@ fresh
 SENIOR_MODE_NOW=1800000000 once || fail "AB: serve failed: $(cat "$work/out")"
 [ ! -e "$state/held" ] && outcome_of 81 failed AB
 
+fi
+if want 3; then
 # AB2: a `failed: environment:` with a cause serve has no pattern for, and a probe that is always green (#569), is not
 # launched again in a loop: the ticket waits 1, 2 minutes, the third end is needs-human with the last output and no more
 # launch, one alert for the ticket, nothing sent by the retries. A new commit on the base branch lets it start again with
@@ -354,6 +360,7 @@ st "$base" "senior-mode/ci success"
 once || fail "AH: serve failed: $(cat "$work/out")"
 [ ! -e "$state/held" ] || fail "AH: a green main did not lift the hold: $(cat "$state/held")"
 started 95 || fail "AH: #95 not started once main is green: $(cat "$work/out")"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve alerts: all cases pass"
 exit "$failures"

@@ -3,7 +3,7 @@
 # the REST calls from fixtures in $FIX; claude plays a ticket session from $FIX/claude-<n>-<model>
 # (line 1: the outcome to write, empty for none; line 2: "pr" to open a pull request; line 3: "hang" to
 # never end, with a child process, recorded in $FIX/pids-<n>, to check that a killed session leaves none;
-# "slow": the session lasts 3 seconds, long enough for the others to start in a loaded machine; $FIX/trace gets "start <n>" and "end <n>" around every session;
+# "slow": the session ends once it overlaps the session of another ticket (bounded at 60 s); $FIX/trace gets "start <n>" and "end <n>" around every session;
 # $FIX/outcome-<n>: the lines of a batch session's outcome file (#263);
 # "die": the session script is killed, so no exit file is ever written;
 # "decoy": the same, but the session's recorded process group is swapped for another group, whose leader is
@@ -16,6 +16,22 @@
 # ones test-retro.sh feeds to `retro`.
 # shellcheck disable=SC2016 # jq programs and stub bodies, not expanded here
 set -u
+groups=4
+# A file that sets groups=<n> before sourcing this one has its cases in n groups ("if want <k>; then" ... "fi"), run side
+# by side, each in its own fixture and its own process: they share nothing but the code under test. TEST_GROUP=<k> runs
+# group k alone; SENIOR_MODE_TEST_JOBS=1 runs the groups one after the other.
+want() { [ -z "${TEST_GROUP:-}" ] || [ "$TEST_GROUP" = "$1" ]; }
+if [ "${groups:-1}" -gt 1 ] && [ -z "${TEST_GROUP:-}" ] && [ "${SENIOR_MODE_TEST_JOBS:-$groups}" -gt 1 ]; then
+  outs=$(mktemp -d)
+  trap 'rm -rf "$outs"' EXIT
+  pids=()
+  for ((g = 1; g <= groups; g++)); do TEST_GROUP=$g bash "$0" >"$outs/$g" 2>&1 & pids+=($!); done
+  rc=0
+  for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+  cat "$outs"/* | grep -v 'all cases pass$'
+  [ "$rc" -ne 0 ] || grep -h 'all cases pass$' "$outs/1"
+  exit "$rc"
+fi
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
 cli_lib=$(dirname "$cli")/lib
 work=$(mktemp -d)
@@ -187,7 +203,13 @@ elif [ "$(cat "$FIX/plan-$n")" != none ]; then cp "$FIX/plan-$n" "$SENIOR_MODE_R
   echo "[{\"number\": $((n + 100)), \"author_association\": \"OWNER\", \"head\": {\"sha\": \"sha$n\"}, \"labels\": $(cat "$FIX/labels-$n" 2>/dev/null || echo '[]')}]" >"$FIX/pulls-$n"
 # $FIX/external-<n>: a jq filter that makes the pull request of the ticket external (#427).
 [ ! -f "$FIX/external-$n" ] || { jq -c "$(cat "$FIX/external-$n")" "$FIX/pulls-$n" >"$FIX/pulls-$n.x" && mv "$FIX/pulls-$n.x" "$FIX/pulls-$n"; }
-[ "$(sed -n 3p "$fx")" != slow ] || sleep 3
+if [ "$(sed -n 3p "$fx")" = slow ]; then
+  # Ends once it overlaps the session of another ticket, one that is running or that started after it (at most 60 s).
+  for _ in $(seq 1200); do
+    awk -v n="$n" '$1 == "start" {s[$2] = NR} $1 == "end" {e[$2] = NR} END {for (m in s) if (m != n && (s[m] > s[n] || !(m in e))) exit 0; exit 1}' "$FIX/trace" && break
+    sleep 0.05
+  done
+fi
 echo "end $n" >>"$FIX/trace"
 # #748: the lines a stream-json session prints before its result ($FIX/stream-<n>: rate_limit_event lines).
 [ ! -f "$FIX/stream-$n" ] || cat "$FIX/stream-$n"
@@ -214,7 +236,7 @@ STUB
 sed 's/CLAUDE_LOG/SYACODE_LOG/' "$work/stub/claude" >"$work/stub/syacode"
 chmod +x "$work/stub/"* "$work/tmux/tmux"
 export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" CLAUDE_LOG="$work/claude.log" SYACODE_LOG="$work/syacode.log" TMUX_LOG="$work/tmux.log" \
-  FIX="$work/fix" SENIOR_MODE_RETRY_DELAY=0 XDG_DATA_HOME="$work/xdg" SENIOR_MODE_POLL=0.1 CLAUDE_CONFIG_DIR="$work/claude-home" \
+  FIX="$work/fix" SENIOR_MODE_RETRY_DELAY=0 SENIOR_MODE_CONFIG_MEMO="$work/memo" XDG_DATA_HOME="$work/xdg" SENIOR_MODE_POLL=0.1 CLAUDE_CONFIG_DIR="$work/claude-home" \
   SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_MANAGED_SETTINGS="$work/managed-settings.json" SENIOR_MODE_MANAGED_MCP="$work/managed-mcp.json" \
   SENIOR_MODE_RUN_CHECK='echo "$SENIOR_MODE_CHECK_HEAD" >>"$FIX/check-heads"'
 mkdir -p "$CLAUDE_CONFIG_DIR"
@@ -271,6 +293,56 @@ run() { : >"$GH_LOG"; : >"$CLAUDE_LOG"; : >"$SYACODE_LOG"; (cd "$repo" && "$cli"
 # run_dir: the run directory of the last `run`, as it said it ("sessions and logs in <dir>").
 run_dir() { sed -nE 's/^run: .*logs in (.*)$/\1/p' "$work/out" | head -n 1; }
 
+# Helpers of the groups of cases below.
+# Open alerts: a high Dependabot alert, a moderate and a low one (nothing to file), and an exposed secret
+# whose value must never reach an issue.
+fix_alerts() {
+  jq -n '[{number: 1, state: "open", html_url: "https://github.com/acme/app/security/dependabot/1",
+      security_advisory: {ghsa_id: "GHSA-aaaa-bbbb-cccc", severity: "high", summary: "Prototype pollution via crafted payload"},
+      dependency: {package: {ecosystem: "npm", name: "lodash"}, manifest_path: "package-lock.json"}},
+    {number: 2, state: "open", html_url: "u2", security_advisory: {ghsa_id: "GHSA-dddd", severity: "medium"},
+      dependency: {package: {ecosystem: "npm", name: "minimist"}, manifest_path: "package-lock.json"}},
+    {number: 3, state: "open", html_url: "u3", security_advisory: {ghsa_id: "GHSA-eeee", severity: "low"},
+      dependency: {package: {ecosystem: "npm", name: "tiny"}, manifest_path: "package-lock.json"}}]' >"$FIX/dependabot.json"
+  jq -n '[{number: 7, state: "open", secret_type: "github_personal_access_token",
+    secret_type_display_name: "GitHub Personal Access Token", html_url: "https://github.com/acme/app/security/secret-scanning/7",
+    secret: "SUPERSECRETVALUE"}]' >"$FIX/secret-scanning.json"
+  echo '[]' >"$FIX/issues.json"
+  rm -f "$FIX/advisories"
+}
+# What the alerts must have produced: one issue for the high alert, one for the secret, no secret value.
+check_alert_issues() { # label
+  [ "$(jq 'length' "$FIX/issues.json")" -eq 2 ] || fail "$1: issues filed: $(jq -c 'map(.title)' "$FIX/issues.json")"
+  jq -e 'map(select(.title | test("lodash"))) | length == 1 and (.[0].labels | map(.name) | index("security"))' "$FIX/issues.json" >/dev/null ||
+    fail "$1: no security issue for the high Dependabot alert: $(jq -c 'map(.title)' "$FIX/issues.json")"
+  jq -e 'map(select(.title | test("[Ss]ecret"))) | length == 1' "$FIX/issues.json" >/dev/null ||
+    fail "$1: no issue for the exposed secret: $(jq -c 'map(.title)' "$FIX/issues.json")"
+  jq -r '.[].body' "$FIX/issues.json" | grep -q "^security-id: [0-9a-f]\{64\}\$" || fail "$1: a body lacks its security-id"
+  cat "$FIX/issues.json" "$FIX/advisories" 2>/dev/null | grep -q "SUPERSECRETVALUE" && fail "$1: the secret value was written out"
+  jq -r '.[].body' "$FIX/issues.json" | grep -q "Prototype pollution" && fail "$1: advisory detail in an issue body"
+  # An alert is not a vulnerability in this project's code: no repository security advisory, even for a
+  # critical one in a public repository, and the repository's visibility is not even read.
+  [ ! -e "$FIX/advisories" ] || fail "$1: a repository security advisory was opened for an alert"
+  grep -qE 'security-advisories|repo view' "$GH_LOG" && fail "$1: the advisory path was taken for an alert: $(grep -E 'security-advisories|repo view' "$GH_LOG")"
+}
+paths_of() { # <ticket> <globs>: Paths of a ticket of the board
+  jq -c --argjson n "$1" --arg p "$2" '(.data.node.items.nodes[] | select(.content.number == $n) | .fieldValues.nodes)
+    += [{text: $p, field: {name: "Paths"}}]' "$FIX/board.json" >"$work/b" && mv "$work/b" "$FIX/board.json"
+}
+size_of() { # <ticket> <size>: Size of a ticket of the board (an S with overlapping Paths is batched, an M never)
+  jq -c --argjson n "$1" --arg s "$2" '(.data.node.items.nodes[] | select(.content.number == $n) | .fieldValues.nodes[]
+    | select(.field.name == "Size") | .name) = $s' "$FIX/board.json" >"$work/b" && mv "$work/b" "$FIX/board.json"
+}
+# serial <a> <b>: the sessions of the tickets did not overlap in the trace.
+serial() {
+  local sa sb ea eb
+  sa=$(grep -nx "start $1" "$FIX/trace" | cut -d: -f1) ea=$(grep -nx "end $1" "$FIX/trace" | cut -d: -f1)
+  sb=$(grep -nx "start $2" "$FIX/trace" | cut -d: -f1) eb=$(grep -nx "end $2" "$FIX/trace" | cut -d: -f1)
+  [ -n "$sa" ] && [ -n "$ea" ] && [ -n "$sb" ] && [ -n "$eb" ] || return 2
+  [ "$ea" -lt "$sb" ] || [ "$eb" -lt "$sa" ]
+}
+
+if want 1; then
 # A: three tickets two at a time in tmux; merging on. #10 merges; #11 succeeds on Opus but its review
 # is not green; #12 fails on Sonnet and on Opus.
 export PATH="$work/tmux:$PATH"
@@ -742,8 +814,8 @@ board 113 '[]'
 session 113-sonnet delivered pr
 echo "$green" >"$FIX/status-113"
 SECONDS=0
-SENIOR_MODE_TIMEOUT_UNIT=30 run || fail "R: run failed on a docs script that died: $(cat "$work/out")"
-[ "$SECONDS" -lt 20 ] || fail "R: run waited for the timeout on a docs script that died ($SECONDS s)"
+SENIOR_MODE_TIMEOUT_UNIT=120 run || fail "R: run failed on a docs script that died: $(cat "$work/out")"
+[ "$SECONDS" -lt 100 ] || fail "R: run waited for the timeout on a docs script that died ($SECONDS s)"
 jq -e '.session == "docs" and .outcome == "failed" and (.reason | test("ended without leaving its exit code"))' \
   "$(run_dir)/docs-outcome.json" >/dev/null || fail "R: the dead docs script is not recorded: $(cat "$(run_dir)/docs-outcome.json")"
 grep -q 'timed out' "$work/out" && fail "R: a dead docs script is reported as a timeout: $(cat "$work/out")"
@@ -762,6 +834,8 @@ read -r -a pids <"$FIX/pids-docs"
 for pid in "${pids[@]}"; do kill -9 "$pid" 2>/dev/null; done
 rm -f "$FIX/docs"
 
+fi
+if want 2; then
 # M: before a run starts (#117): the plugin must be enabled and hooks.json present, and once a day a probe
 # session tries a denied, inert command (git -c core.hooksPath=... init <tmp>/ran). The deny must show in
 # the session's output and the command must not have run, else run refuses to start.
@@ -962,38 +1036,9 @@ rm -f "$work/managed-settings.json"
 run || fail "probe-managed: run failed with the user settings alone: $(cat "$work/out")"
 config '{}'
 
-# Open alerts: a high Dependabot alert, a moderate and a low one (nothing to file), and an exposed secret
-# whose value must never reach an issue.
-fix_alerts() {
-  jq -n '[{number: 1, state: "open", html_url: "https://github.com/acme/app/security/dependabot/1",
-      security_advisory: {ghsa_id: "GHSA-aaaa-bbbb-cccc", severity: "high", summary: "Prototype pollution via crafted payload"},
-      dependency: {package: {ecosystem: "npm", name: "lodash"}, manifest_path: "package-lock.json"}},
-    {number: 2, state: "open", html_url: "u2", security_advisory: {ghsa_id: "GHSA-dddd", severity: "medium"},
-      dependency: {package: {ecosystem: "npm", name: "minimist"}, manifest_path: "package-lock.json"}},
-    {number: 3, state: "open", html_url: "u3", security_advisory: {ghsa_id: "GHSA-eeee", severity: "low"},
-      dependency: {package: {ecosystem: "npm", name: "tiny"}, manifest_path: "package-lock.json"}}]' >"$FIX/dependabot.json"
-  jq -n '[{number: 7, state: "open", secret_type: "github_personal_access_token",
-    secret_type_display_name: "GitHub Personal Access Token", html_url: "https://github.com/acme/app/security/secret-scanning/7",
-    secret: "SUPERSECRETVALUE"}]' >"$FIX/secret-scanning.json"
-  echo '[]' >"$FIX/issues.json"
-  rm -f "$FIX/advisories"
-}
-# What the alerts must have produced: one issue for the high alert, one for the secret, no secret value.
-check_alert_issues() { # label
-  [ "$(jq 'length' "$FIX/issues.json")" -eq 2 ] || fail "$1: issues filed: $(jq -c 'map(.title)' "$FIX/issues.json")"
-  jq -e 'map(select(.title | test("lodash"))) | length == 1 and (.[0].labels | map(.name) | index("security"))' "$FIX/issues.json" >/dev/null ||
-    fail "$1: no security issue for the high Dependabot alert: $(jq -c 'map(.title)' "$FIX/issues.json")"
-  jq -e 'map(select(.title | test("[Ss]ecret"))) | length == 1' "$FIX/issues.json" >/dev/null ||
-    fail "$1: no issue for the exposed secret: $(jq -c 'map(.title)' "$FIX/issues.json")"
-  jq -r '.[].body' "$FIX/issues.json" | grep -q "^security-id: [0-9a-f]\{64\}\$" || fail "$1: a body lacks its security-id"
-  cat "$FIX/issues.json" "$FIX/advisories" 2>/dev/null | grep -q "SUPERSECRETVALUE" && fail "$1: the secret value was written out"
-  jq -r '.[].body' "$FIX/issues.json" | grep -q "Prototype pollution" && fail "$1: advisory detail in an issue body"
-  # An alert is not a vulnerability in this project's code: no repository security advisory, even for a
-  # critical one in a public repository, and the repository's visibility is not even read.
-  [ ! -e "$FIX/advisories" ] || fail "$1: a repository security advisory was opened for an alert"
-  grep -qE 'security-advisories|repo view' "$GH_LOG" && fail "$1: the advisory path was taken for an alert: $(grep -E 'security-advisories|repo view' "$GH_LOG")"
-}
 
+fi
+if want 3; then
 # N: open alerts become issues when a run starts, before it looks for a Ready ticket (#172). A high
 # Dependabot alert and an exposed secret are filed (critical, P0) through issue create, a moderate or
 # low alert is not, and a second run files nothing new. The secret's value is never written.
@@ -1186,22 +1231,6 @@ for pid in "${pids[@]}"; do kill -9 "$pid" 2>/dev/null; done
 
 # U: tickets whose Paths overlap never run at the same time (#152), a ticket without Paths runs alone.
 # The board has a Paths field. #301 and #302 overlap, #303 is apart, #304 has no Paths.
-paths_of() { # <ticket> <globs>: Paths of a ticket of the board
-  jq -c --argjson n "$1" --arg p "$2" '(.data.node.items.nodes[] | select(.content.number == $n) | .fieldValues.nodes)
-    += [{text: $p, field: {name: "Paths"}}]' "$FIX/board.json" >"$work/b" && mv "$work/b" "$FIX/board.json"
-}
-size_of() { # <ticket> <size>: Size of a ticket of the board (an S with overlapping Paths is batched, an M never)
-  jq -c --argjson n "$1" --arg s "$2" '(.data.node.items.nodes[] | select(.content.number == $n) | .fieldValues.nodes[]
-    | select(.field.name == "Size") | .name) = $s' "$FIX/board.json" >"$work/b" && mv "$work/b" "$FIX/board.json"
-}
-# serial <a> <b>: the sessions of the tickets did not overlap in the trace.
-serial() {
-  local sa sb ea eb
-  sa=$(grep -nx "start $1" "$FIX/trace" | cut -d: -f1) ea=$(grep -nx "end $1" "$FIX/trace" | cut -d: -f1)
-  sb=$(grep -nx "start $2" "$FIX/trace" | cut -d: -f1) eb=$(grep -nx "end $2" "$FIX/trace" | cut -d: -f1)
-  [ -n "$sa" ] && [ -n "$ea" ] && [ -n "$sb" ] && [ -n "$eb" ] || return 2
-  [ "$ea" -lt "$sb" ] || [ "$eb" -lt "$sa" ]
-}
 saved_fields=$fields
 fields=$(jq '. + {Paths: {id: "F_PA"}}' <<<"$fields")
 config '{"maxTickets": 4, "parallel": 4}'
@@ -1307,6 +1336,8 @@ jq -e '.outcome == "duplicate" and .escalated == false' "$repo/.git/senior-mode/
 grep -q 'Failed: #42[12]' "$work/out" && fail "W2: reported as failed: $(cat "$work/out")"
 rm -f "$FIX/outcome-421"
 
+fi
+if want 4; then
 # X: Done items closed more than board.archiveAfterDays ago (default 14) are archived when a run starts and listed (#179);
 # an open item, an item not Done, one closed recently and one already archived are left alone.
 config '{}'
@@ -1615,6 +1646,7 @@ rm -f "$FIX"/files-1043 "$FIX"/status-94* "$FIX/check-heads"
 grep -q '^FAIL' "$work/rs.out" && { cat "$work/rs.out"; failures=$((failures + 1)); }
 grep -q 'syntax error\|command not found\|unbound' "$work/rs.out" && fail "RS: $(cat "$work/rs.out")"
 rm -f "$FIX"/files-25*
+fi
 
 [ "$failures" -eq 0 ] && echo "run: all cases pass"
 exit "$((failures > 0))"

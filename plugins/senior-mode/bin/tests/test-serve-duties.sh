@@ -2,9 +2,12 @@
 # Tests for `senior-mode serve`: the duties of the daemon. Dependency freshness, the gardening of the notes and of docs/architecture.md, the debt
 # tickets, the framing of the raw ideas. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=2
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+gd_epic='{"number": 7, "title": "Maintenance", "body": "", "labels": [{"name": "maintenance"}]}'
+if want 1; then
 # DF: dependency freshness (#497, spec 471 section 8). Once a week serve reads the outdated list of the ecosystem
 # (`npm outdated --json` here, a stub) and files one `chore(deps): <package> <from> to <to>` ticket per major, reusing
 # an open one of the same title. The time of the pass is kept in <serve dir>/deps-at, as the digest keeps its own.
@@ -85,7 +88,6 @@ churn() { # <dir> <commits>
   done
 }
 gd_tickets() { jq -r '[.[] | select(.title | startswith("chore(knowledge): re-verify "))] | map(.title | sub("^chore.*verify "; "")) | sort | join(" ")' "$FIX/issues.json"; }
-gd_epic='{"number": 7, "title": "Maintenance", "body": "", "labels": [{"name": "maintenance"}]}'
 config '{}'
 board
 churn hot 16
@@ -218,6 +220,9 @@ rm -f "$state/gardening-at"
 once || fail "GA: serve failed: $(cat "$work/out")"
 [ ! -e "$state/gardening-at" ] || fail "GA: a pass kept with no architecture.md and no notes"
 
+fi
+if want 2; then
+now=$(date +%s)
 # DB: debt tickets (#424, spec 409 section 7). With maintenance.debt and adopt.kind legacy on the base branch, serve files the next
 # ranked ticket of the baselines when the open gardening tickets leave room under maintenance.maxOpen, none for an open fingerprint;
 # a pass that files nothing waits an hour. Real dates: the churn of src/db<i> is its i commits.
@@ -448,5 +453,6 @@ grep -q 'issues/230 -X PATCH.*state=closed' "$GH_LOG" || fail "FR: the finished 
 grep -q 'issues/23[123] -X PATCH' "$GH_LOG" && fail "FR: an epic that is not finished or not framed was closed: $(grep PATCH "$GH_LOG")"
 grep -q '^#230: all its sub-issues are closed' "$work/out" || fail "FR: the closing is not said: $(cat "$work/out")"
 frame_reset
+fi
 [ "$failures" -eq 0 ] && echo "serve duties: all cases pass"
 exit "$failures"

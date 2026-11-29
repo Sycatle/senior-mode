@@ -202,7 +202,7 @@ cat >"$work/stub/systemctl" <<'STUB'
 exit 1
 STUB
 chmod +x "$work/stub/"*
-export PATH="$work/stub:$PATH" SENIOR_MODE_RETRY_DELAY=0 SENIOR_MODE_POLL=0.1 SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_LOADAVG=0 \
+export PATH="$work/stub:$PATH" SENIOR_MODE_RETRY_DELAY=0 SENIOR_MODE_CONFIG_MEMO="$work/memo" SENIOR_MODE_POLL=0.1 SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_LOADAVG=0 \
   SENIOR_MODE_DISK_FREE_MB=100000 SENIOR_MODE_BACKOFF_JITTER=0 USER=tester
 
 # The sweep: the fault points of the code. A name in the code that is not here fails the suite.

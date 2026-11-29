@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: rebase and supersede. The rebase by the server, the carried-over check, the conflicts and the integrator, the
 # pull requests another one supersedes, the rebase of serve itself. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=3
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # X: a pull request behind its base is rebased by the server. Same patches (git range-diff): check and publish
 # run again on the new head, the review is carried over and the merge follows. Changed patches: a new review.
 config '{}'
@@ -85,6 +87,9 @@ grep -q "statuses/$new91 .*context=senior-mode/ci" "$GH_LOG" || fail "XC: publis
 grep -q "statuses/$new91 .*context=senior-mode/ci.*description=carried over from" "$GH_LOG" && fail "XC: a status carried over for another tree"
 grep 'issues/191/comments' "$GH_LOG" | grep -q 'check and publish ran again' || fail "XC: the comment does not say check ran: $(grep 'issues/191/comments' "$GH_LOG")"
 
+fi
+if want 2; then
+config '{}'
 # Y: a conflict starts an Opus integrator session on the -r2 branch; its pull request supersedes the old one,
 # which is closed; unresolved, the pull request is needs-human. A resolution tried twice is a person's.
 boardx "80:In review:S:P1 next" "81:In review:S:P1 next" "82:In review:S:P1 next"
@@ -182,6 +187,9 @@ grep -q 'issues/190/comments.*discussion' "$GH_LOG" && fail "YS: #190 has no dis
 grep -q 'git.*push.*--delete\|refs/heads/feat/87-x -X DELETE' "$GH_LOG" && fail "YS: a branch was deleted: $(cat "$GH_LOG")"
 rm -f "$FIX/reviews-193"
 
+fi
+if want 3; then
+config '{}'
 # YR: main changed a file the session sandbox keeps read-only (#818). serve rebases the branch itself: clean, it pushes the
 # next free -rN, opens the pull request with `Supersedes #<old>` and closes the old one, no session, no needs-human; a
 # conflict is left stopped for the integrator, with the files named; a conflict in a protected path is a person's.
@@ -241,6 +249,7 @@ grep -q '#79: the session could not write a file the sandbox keeps read-only' "$
 grep -q 'item-edit.*--single-select-option-id o3' "$GH_LOG" || fail "YR: #79 not In review: $(grep item-edit "$GH_LOG")"
 grep -q 'issues/79/labels' "$GH_LOG" && fail "YR: #79 got needs-human: $(cat "$work/out")"
 git -C "$repo" rm -q .claude/settings.json clash.txt && main_commit "chore: drop the YR files"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve rebase: all cases pass"
 exit "$failures"

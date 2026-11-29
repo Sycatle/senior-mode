@@ -68,13 +68,13 @@ case "$*" in
 esac
 STUB
 chmod +x "$work/stub/gh"
-export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" FIX="$work/fix" SENIOR_MODE_RETRY_DELAY=0
+export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" FIX="$work/fix" SENIOR_MODE_RETRY_DELAY=0 SENIOR_MODE_CONFIG_MEMO="$work/memo" XDG_CACHE_HOME="$work/cache"
 
 repo="$work/repo"
 git init -q "$repo"
 git -C "$repo" remote add origin git@github.com:acme/app.git
 mkdir -p "$repo/.claude"
-echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}}' >"$repo/.claude/senior-mode.json"
+echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}, "org": {"inherit": false}}' >"$repo/.claude/senior-mode.json"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "chore: config"
 
@@ -391,7 +391,7 @@ run retro --json || fail "retro with retro.repeat 4 failed: $(cat "$work/err")"
 jq -c '.retro.repeat = 0' "$repo/.claude/senior-mode.json" >"$work/cfg" && cp "$work/cfg" "$repo/.claude/senior-mode.json"
 run retro --json && fail "retro.repeat 0 accepted"
 jq -c 'del(.retro)' "$repo/.claude/senior-mode.json" >"$work/cfg" && cp "$work/cfg" "$repo/.claude/senior-mode.json"
-echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}}' >"$repo/.claude/senior-mode.json"
+echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}, "org": {"inherit": false}}' >"$repo/.claude/senior-mode.json"
 cp "$FIX/history.keep" "$FIX/history.json"
 cp "$FIX/board.keep" "$FIX/board.json"
 
@@ -547,7 +547,7 @@ ALERTS_ERR="gh: Secret scanning is disabled on this repository. (HTTP 404)" run 
 grep -q 'disabled on this repository' "$work/err" || fail "alerts error not said: $(cat "$work/err")"
 grep -q 'Done in the last' "$work/out" || fail "retro gave no report after an alerts error"
 echo '[]' >"$FIX/dependabot.json"; echo '[]' >"$FIX/secret-scanning.json"
-echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}}' >"$repo/.claude/senior-mode.json"
+echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}, "org": {"inherit": false}}' >"$repo/.claude/senior-mode.json"
 
 # #340: the notes to merge or delete and the agents' drafts. Facts only: nothing is written in the repository.
 mkdir -p "$repo/docs/knowledge" "$repo/src/billing" "$repo/.claude/agent-memory/reviewer" "$repo/.claude/agent-memory/architect"

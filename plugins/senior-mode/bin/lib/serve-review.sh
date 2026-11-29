@@ -161,18 +161,36 @@ serve_close_candidates() {
   done
 }
 
+# The lines of the heavy failure of the head $2 of pull request $1 (#718): the comment marked <!-- senior-mode:heavy --> when it
+# reports that head, else the description of the failed status (the comment comes a moment after the status).
+serve_heavy_lines() {
+  local body
+  body=$(gh_retry api "repos/$RUN_SLUG/issues/$1/comments" --jq '[.[]? | select(.body | startswith("<!-- senior-mode:heavy -->")) | .body][0] // empty' 2>/dev/null) || body=""
+  if [[ $body == *"\`${2:0:7}\`"* ]]; then
+    printf '%s\n' "${body#<!-- senior-mode:heavy -->}" | sed '1{/^$/d}'
+    return 0
+  fi
+  gh_retry api "repos/$RUN_SLUG/commits/$2/status" --jq '[.statuses[] | select(.context == "senior-mode/heavy") | .description][0] // empty' 2>/dev/null || true
+}
+
 # Changes requested on the pull request $2 (branch $3) of ticket $1: the ticket session resumes on the same
-# branch with the findings, twice at most; then a person.
+# branch with the findings, twice at most; then a person. With $4 = heavy (#718) the findings are the tier 3 failure of the
+# head $5, which counts against the same rounds.
 serve_changes() {
-  local t=$1 pr=$2 ref=$3 rounds
+  local t=$1 pr=$2 ref=$3 kind=${4:-review} rounds what="the reviewer requested changes on" lines=""
   if [[ $ref =~ -b[2-9]$ ]]; then
     serve_candidate_lost "$t" "$pr"
     return 0
   fi
   rounds=$(state_num "$SERVE_DIR/rounds-$t")
+  [ "$kind" != heavy ] || what="the heavy checks (tier 3) failed on"
   if [ "$rounds" -ge 2 ]; then
     serve_bestof "$t" "$pr" && return 0
-    serve_needs_human "$t" "$pr" "the reviewer still requests changes after $rounds fix rounds"
+    if [ "$kind" = heavy ]; then
+      serve_needs_human "$t" "$pr" "the heavy checks still fail after $rounds fix rounds"
+    else
+      serve_needs_human "$t" "$pr" "the reviewer still requests changes after $rounds fix rounds"
+    fi
     return 0
   fi
   serve_can_launch "$t" || return 0
@@ -180,8 +198,13 @@ serve_changes() {
   unset 'RUN_CWD[$t]'
   run_open "$t" || return 0
   state_put "$SERVE_DIR/rounds-$t" "$((rounds + 1))"
-  serve_fix_prompt "$t" "${RUN_TITLE[$t]:-}" "${RUN_BRANCH[$t]}" "$pr" $((rounds + 1)) | state_write "$RUN_DIR/$t.prompt"
-  echo "#$t: the reviewer requested changes on pull request #$pr; the ticket session resumes (round $((rounds + 1)) of 2)"
+  if [ "$kind" = heavy ]; then
+    lines=$(serve_heavy_lines "$pr" "$5")
+    serve_heavy_prompt "$t" "${RUN_TITLE[$t]:-}" "${RUN_BRANCH[$t]}" "$pr" $((rounds + 1)) "$lines" | state_write "$RUN_DIR/$t.prompt"
+  else
+    serve_fix_prompt "$t" "${RUN_TITLE[$t]:-}" "${RUN_BRANCH[$t]}" "$pr" $((rounds + 1)) | state_write "$RUN_DIR/$t.prompt"
+  fi
+  echo "#$t: $what pull request #$pr; the ticket session resumes (round $((rounds + 1)) of 2)"
   if run_launch "$t" sonnet; then running+=("$t"); fi
 }
 
@@ -278,7 +301,7 @@ serve_pending() {
 # status: a reviewer session. Review failure: the ticket session resumes. Review success: merged (the integrator
 # pass), at most one per poll.
 serve_prs() {
-  local data=$1 prs=$2 acted=false t pr sha ref title states review ci old gate
+  local data=$1 prs=$2 acted=false t pr sha ref title states review ci old gate heavy
   # The independent review is a locked gate; a profile lifts it only with an accepted ADR (process.gates.review).
   gate=$(config_get process.gates.review) || gate=true
   while IFS=$'\t' read -r t pr sha ref title; do
@@ -300,6 +323,13 @@ serve_prs() {
     ci=$(jq -r '.["senior-mode/ci"] // empty' <<<"$states")
     # The review of a hotfix (#322) is mandatory whatever the profile says.
     [ -n "$review" ] || [ "$gate" != false ] || [ "$ci" != success ] || hotfix_item "$data" "$t" || review=success
+    # A tier 3 failure (#718) sends the pull request back as a review that requests changes does; a review that already
+    # requests them goes first, and a review still pending waits: the fix round pushes a head that gets a new heavy run.
+    heavy=$(jq -r '.["senior-mode/heavy"] // empty' <<<"$states")
+    if [[ $heavy == failure || $heavy == error ]] && { [ "$review" = success ] || { [ -z "$review" ] && [ "$ci" = success ]; }; }; then
+      serve_changes "$t" "$pr" "$ref" heavy "$sha"
+      continue
+    fi
     case $review in
       "") [ "$ci" != success ] || serve_review "$t" "$pr" "$sha" "$ref" ;;
       failure | error) serve_changes "$t" "$pr" "$ref" ;;

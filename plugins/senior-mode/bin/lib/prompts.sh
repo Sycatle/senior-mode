@@ -529,6 +529,27 @@ and published, \`outgrown: <reason>\` if the findings need more than this ticket
 PROMPT
 }
 
+# The task of a ticket session resumed because the heavy checks (tier 3) failed on its pull request $4 (round $5 of 2, #718):
+# $6 is the compact report of the heavy comment. The push gives the new head its own heavy run (publish starts it).
+serve_heavy_prompt() {
+  cat <<PROMPT
+You are the ticket session (SENIOR_MODE_ROLE=ticket) of senior-mode serve on $RUN_SLUG, resumed on ticket
+#$1 ("$2"), in this worktree, on branch $3. Nobody will answer questions.
+
+The heavy checks (tier 3) failed on pull request #$4 (round $5 of 2). Their report, from the pull request comment
+marked \`senior-mode:heavy\` (\`gh pr view $4 --comments\` has it whole):
+
+$6
+
+Fix these failures and nothing else. The red tests, if the ticket has any, stay as they are. Then
+\`senior-mode check\` on a clean tree, push the branch, \`senior-mode publish\` (it starts the heavy run of the new
+head), \`senior-mode item set $1 Status "In review"\`. You never set senior-mode/heavy or senior-mode/review and never merge.
+
+Last, write exactly one line to the file \$SENIOR_MODE_RUN_OUTCOME: \`delivered\` once the fixes are pushed
+and published, \`outgrown: <reason>\` if the failures need more than this ticket, or \`failed: <reason>\`.
+PROMPT
+}
+
 # The task of a ticket session resumed because its pull request $4 fails the ready check on a mechanical gap
 # (#306, #817): $5 is the gap, $6 the command that fixes it.
 serve_gap_prompt() {

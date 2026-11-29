@@ -318,7 +318,7 @@ ratchet_check() {
         | if $ref == null then empty
           elif $v.size > $ref + $tol then
             "fail\tbundle \($r): \($v.size) B gzip, the \(if $bud != null then "budget" else "baseline" end) says \($ref) B (+\($v.size - $ref) B, more than the \($tol) B tolerance)\(if $v.top then "; largest module: \($v.top)" else "" end)"
-          elif $bud == null and $v.size < $ref then "stale\tbundle \($r): \($v.size) B, the baseline says \($ref) B"
+          elif $bud == null and $v.size < $ref - $tol then "stale\tbundle \($r): \($v.size) B, the baseline says \($ref) B"
           else empty end')
     else
       echo "warning: ratchet: bundle: not measured: $bun"

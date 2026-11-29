@@ -899,7 +899,7 @@ The baseline may also hold a `bundle` section, `{ "/": 88213, "/blog": 142500 }`
   the report names its modules, the largest one (`bundle /blog: 151000 B gzip, the baseline says 142500 B (+8500 B, more than the 5000 B tolerance); largest module: chart.js (9000 B)`).
 - A route with an entry in `performance.bundle.budgets` is held to that budget instead of its baseline, tolerance included, and is never stale;
   raising a budget is a change of `.claude/senior-mode.json`, which is protected.
-- A route **smaller** than its baseline fails `baseline stale` until `check --update-baseline` lowers the entry. The update never raises one.
+- A route **smaller** than its baseline by more than the tolerance fails `baseline stale` until `check --update-baseline` lowers the entry. The update never raises one.
 - A **new** route is never rejected: `check --update-baseline` records its size, and the hand edit that adds it is accepted. A hand edit that raises an
   existing entry fails, like a lint count. `ratchet --init` freezes the bundle when the build reports it.
 - With no command (not Next.js and `performance.bundle.command` unset), or a build that reports no route, `check` warns

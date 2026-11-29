@@ -336,8 +336,9 @@ poll691 1800200000
 poll691 1800200061
 [ "$(cut -d' ' -f1 "$state/691.envhold")" = 0 ] && [ "$launches" = 2 ] || fail "AB2: two attempts are not the cap: $launches $(cat "$state/691.envhold")"
 
-# AH: a red base head (spec 373 section 1): no ticket session starts, an approved green pull request still merges, and
-# the merge sets the breaker's trips back to 0; a green main lifts the hold by itself.
+# AH: a red base head (spec 373 section 1): no ticket session starts and an approved green pull request waits (a red main
+# pauses the merges, #312); a green main lifts the hold by itself, the pull request merges and the merge sets the breaker's
+# trips back to 0.
 config '{}'
 boardx "94:In review:S:P1 next" "95:Ready:S:P1 next"
 prs_reset
@@ -353,11 +354,14 @@ echo "2 1800000000" >"$state/breaker"
 once || fail "AH: serve failed: $(cat "$work/out")"
 [ "$(jq -r .cause "$state/held" 2>/dev/null)" = main-red ] || fail "AH: a red main is not a hold: $(cat "$work/out")"
 started 95 && fail "AH: a ticket started on a red main: $(cat "$CLAUDE_LOG")"
-grep -q "^pr merge 194 --rebase --match-head-commit $sha94 -R acme/app$" "$GH_LOG" || fail "AH: the green pull request did not merge: $(grep '^pr ' "$GH_LOG")"
-[ ! -e "$state/breaker" ] || fail "AH: a merged ticket did not reset the trips: $(cat "$state/breaker")"
+grep -q '^pr merge' "$GH_LOG" && fail "AH: a pull request merged on a red main: $(grep '^pr ' "$GH_LOG")"
+grep -q 'Waiting for a human.*#94.*is red' "$work/out" || fail "AH: the pause of the merge is not said: $(cat "$work/out")"
+[ -e "$state/breaker" ] || fail "AH: the trips were reset with no merge"
 grep -q 'issues/95/' "$GH_LOG" && fail "AH: a red main made a ticket needs-human"
 st "$base" "senior-mode/ci success"
 once || fail "AH: serve failed: $(cat "$work/out")"
+grep -q "^pr merge 194 --rebase --match-head-commit $sha94 -R acme/app$" "$GH_LOG" || fail "AH: the green pull request did not merge once main is green: $(grep '^pr ' "$GH_LOG")"
+[ ! -e "$state/breaker" ] || fail "AH: a merged ticket did not reset the trips: $(cat "$state/breaker")"
 [ ! -e "$state/held" ] || fail "AH: a green main did not lift the hold: $(cat "$state/held")"
 started 95 || fail "AH: #95 not started once main is green: $(cat "$work/out")"
 fi

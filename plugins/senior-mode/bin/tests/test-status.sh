@@ -302,6 +302,16 @@ ord < <(
 )
 run pick --json || fail "pick of milestones failed"
 [ "$(json 'map(.number)')" = "[102,100,103]" ] || fail "a milestone due earlier is not first: $(cat "$work/out")"
+# No due date: the milestone created first (its number) precedes a later one whatever the cp; no milestone comes last.
+inmn() { jq -c --arg t "$1" --argjson n "$2" '.content.milestone = {title: $t, dueOn: null, number: $n}'; }
+ord < <(
+  item 105 Ready "P2 later" M null '[]' '[]' | inmn v1.4 9
+  item 106 Backlog "P2 later" L null '[]' "$(blocked_by 105)" | inmn v1.4 9
+  item 107 Ready "P2 later" S null '[]' '[]' | inmn v1.2 7
+  item 108 Ready "P2 later" M null '[]' '[]'
+)
+run pick --json || fail "pick of undated milestones failed"
+[ "$(json 'map(.number)')" = "[107,105,108]" ] || fail "an earlier undated milestone is not first: $(cat "$work/out")"
 
 # Ready for more than 72 hours (the board item's last change) sorts with the urgent ones; 71 hours does not.
 ord < <(

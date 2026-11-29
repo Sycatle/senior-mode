@@ -178,18 +178,20 @@ jq -c '(.data.node.items.nodes[] | select(.content.number == 24) | .fieldValues.
 session 21-sonnet "" pr
 printf '#21 delivered\n#22 delivered\n' >"$FIX/outcome-21"
 session 23-sonnet delivered pr
+session 24-sonnet-test-author delivered "" "" commit
 session 24-sonnet delivered pr
 fresh
 once || fail "J: serve failed: $(cat "$work/out")"
 started 21 || fail "J: no session for the batch of #21 and #22: $(cat "$CLAUDE_LOG")"
 started 22 && fail "J: a session of its own for #22, a ticket of the batch"
-started 23 || fail "J: the batch is one slot, #23 should have started: $(cat "$CLAUDE_LOG")"
-started 24 && fail "J: #24 overlaps #23 and started with it"
-grep -c 'item-edit.*--single-select-option-id o2' "$GH_LOG" | grep -qx 3 || fail "J: #21, #22 and #23 not all In progress"
+# #724: #24 (M) has the longer critical path, so it is picked before #23 (S), which overlaps it.
+started 24 || fail "J: the batch is one slot, #24 should have started: $(cat "$CLAUDE_LOG")"
+started 23 && fail "J: #23 overlaps #24 and started with it"
+grep -c 'item-edit.*--single-select-option-id o2' "$GH_LOG" | grep -qx 3 || fail "J: #21, #22 and #24 not all In progress"
 for n in 21 22; do
   grep -q "Status set to In review: #$n " "$work/out" || fail "J: #$n of the batch not set In review: $(cat "$work/out")"
 done
-grep -c 'item-edit.*--single-select-option-id o3' "$GH_LOG" | grep -qx 3 || fail "J: the delivered tickets are not In review"
+grep -c 'item-edit.*--single-select-option-id o3' "$GH_LOG" | grep -qx 3 || fail "J: the delivered tickets are not In review: $(cat "$work/out")"
 outcome_of 21 delivered J
 outcome_of 22 delivered J
 # #305: the batch session is told what a ticket session of serve is told: no review step, one delivered line per ticket.
@@ -228,8 +230,9 @@ session 62-sonnet delivered pr
 session 63-sonnet delivered pr
 fresh
 once || fail "Z: serve failed: $(cat "$work/out")"
-started 61 || fail "Z: no session for #61: $(cat "$CLAUDE_LOG")"
-started 62 && fail "Z: #62 started in the poll of #61, with the same Paths"
+# #724: #62 has no known Size (weight 3), so its longer critical path puts it before #61.
+started 62 || fail "Z: no session for #62: $(cat "$CLAUDE_LOG")"
+started 61 && fail "Z: #61 started in the poll of #62, with the same Paths"
 started 63 || fail "Z: the disjoint #63 did not start: $(cat "$CLAUDE_LOG")"
 [ "$(grep -c '^app-' "$CLAUDE_LOG")" -eq 2 ] || fail "Z: not exactly two sessions: $(cat "$CLAUDE_LOG")"
 

@@ -1095,7 +1095,7 @@ BOARD_QUERY='query($project: ID!, $owner: String!, $name: String!, $after: Strin
       fieldValues(first: 20) { nodes { ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { name } } }
         ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }
       content { ... on Issue { number repository { nameWithOwner } title url state body closedAt updatedAt authorAssociation labels(first: 20) { nodes { name } }
-        milestone { title dueOn } blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
+        milestone { title dueOn number } blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
         parent { number labels(first: 20) { nodes { name } } milestone { title description } }
         comments(last: 10) { nodes { body authorAssociation } } } } } } } }
   repository(owner: $owner, name: $name) @include(if: $repo) {
@@ -1222,7 +1222,7 @@ board_data() {
     | {items: [.[].data.node.items.nodes[] | select(.content.number != null and mine) | .updatedAt as $moved | .id as $iid | (.isArchived // false) as $arch | .content as $c
         | {number: $c.number, title: $c.title, url: $c.url, open: ($c.state == "OPEN"), itemId: $iid, archived: $arch, closedAt: $c.closedAt,
            status: status, priority: single("Priority"), size: single("Size"), severity: single("Severity"), paths: (text("Paths") // ""),
-           labels: [$c.labels.nodes[].name], assoc: $c.authorAssociation, milestone: $c.milestone.title, due: $c.milestone.dueOn,
+           labels: [$c.labels.nodes[].name], assoc: $c.authorAssociation, milestone: $c.milestone.title, due: $c.milestone.dueOn, mnum: $c.milestone.number,
            updated: ([$c.updatedAt, $moved] | map(select(. != null)) | max), moved: $moved,
            blockers: [$c.blockedBy.nodes[] | select(.state == "OPEN") | blocker], last: lastc($c), decision: decisionc($c), parent: ($c.parent | epic_of),
            spec: ([($c.body // "") | scan("docs/specs/[A-Za-z0-9._-]+\\.md")][0])}
@@ -1304,7 +1304,8 @@ SCHED_DEF='def wt: if .size == "S" then 1 elif .size == "M" then 3 elif .size ==
 # The tickets `run` and `next` take (spec 0001 §7): Ready, open, trusted, not size L unless its spec is merged (`specMerged`, ADR 0034), not blocked (open
 # "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603), not to deliver interactively (`interactive`, #822).
 # Their order (#724) is the first difference in: urgent first (P0, a critical Severity, or Ready for over 72 hours: the board
-# item's `moved`, its last change); the milestone due date (none last); `cp`, descending; `unblocks`, descending; Priority
+# item's `moved`, its last change); the milestone due date (none last), then the milestone's number (the order milestones
+# were created in, for milestones with no due date; no milestone last); `cp`, descending; `unblocks`, descending; Priority
 # (P0 first); Size (S before M); the number. Each ticket also carries `cp`, `unblocks` and `critical` (the milestone's largest `cp`).
 # The clock is SENIOR_MODE_NOW (epoch seconds) when set.
 # shellcheck disable=SC2016 # a jq program, not shell
@@ -1320,7 +1321,7 @@ PICK_DEF=$TRUST_DEF$SCHED_DEF'def pick: . as $d | sched as $g
     and ((.labels | index("interactive")) | not))
     | ($g.cp[.number | tostring] // wt) as $cp
     | . + {cp: $cp, unblocks: reach($g.adj; .number | tostring), critical: (.milestone != null and $cp == $g.max[.milestone])}]
-  | sort_by([(if urgent then 0 else 1 end), (.due // "9999"), -.cp, -.unblocks, prio, ({S: 0, M: 1, L: 2}[.size // ""] // 3), .number]);'
+  | sort_by([(if urgent then 0 else 1 end), (.due // "9999"), (.mnum // 1e9), -.cp, -.unblocks, prio, ({S: 0, M: 1, L: 2}[.size // ""] // 3), .number]);'
 
 # The Paths of a ticket (#174, #152): globs separated by commas. Two globs overlap when their static
 # parts do: the text before the first wildcard, cut back to a whole directory when there is one, so a

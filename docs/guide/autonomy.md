@@ -877,6 +877,26 @@ is not fatal: it is set aside as `<file>.corrupt-<epoch>` (kept 7 days, said onc
 the temporary files of a write that a kill cut are removed. A `serve.pid` whose process is not a `senior-mode` is
 replaced; one that is refuses the second `serve`.
 
+### Leases
+
+Several machines can run `serve` on one board ([spec 327](../specs/327-parallelism-and-scale.md), section 8, ADR 0023). The authority
+on who works a ticket is a ref, `refs/senior-mode/leases/ticket-<n>`, created through the REST API (`lib/lease.sh`): creating it fails
+when it exists, so of two workers that poll at once exactly one wins. Before `serve` opens a ticket it claims that lease; Status becomes
+In progress only after the claim. A ticket whose claim is lost is skipped, with the line `serve: #<n> is leased by <worker>`.
+
+- The tickets with a valid lease of another worker count as running for the Paths of `pick`, so two tickets whose Paths overlap never
+  run together, on one machine or on two. A lease is valid until its `expires` plus 30 seconds, in GitHub's time.
+- A worker whose clock is off from GitHub's by more than a quarter of `serve.leaseTtl` claims nothing and says `clock`; no live lease
+  is taken from another worker, and no ticket starts until the clock is right. `serve` also holds the launches of a poll when the leases
+  cannot be read.
+- The lease is released when the ticket ends (Done, closed or `needs-human`). The label `worker:<name>` is set at the claim and removed
+  at the release; it is never read as authority, and `senior-mode status` repairs it and lists the leases with their worker and expiry.
+- `serve.worker` names the worker (default the hostname). `serve.leaseTtl` (600) must be at least three `serve.interval`, or `serve`
+  refuses to start.
+
+Renewal, takeover of a dead worker's lease, fencing, and the leader and review leases are later parts of the same epic: for now a lease
+that its worker lost stays in place until a person releases it.
+
 ### Reloading the config
 
 `serve` reads the config of the default branch again at each poll, so a merged change of the autonomy settings (`autonomy.parallel`,

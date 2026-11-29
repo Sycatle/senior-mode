@@ -72,6 +72,7 @@ serve_poll() {
     echo "serve: cannot read the open pull requests; trying again at the next poll" >&2
   fi
   serve_verify_main
+  serve_lease_poll "$data"
   while IFS=$'\t' read -r n size title batch; do
     [ -n "$n" ] || continue
     [[ " ${running[*]} " != *" $n "* ]] || continue
@@ -95,13 +96,18 @@ serve_poll() {
   fi
   for n in "${queue[@]}"; do
     serve_can_launch || break
+    [ -z "$SERVE_LEASE_BLOCK" ] || break
+    if [ -n "${SERVE_LEASE_OF[$n]:-}" ]; then
+      echo "serve: #$n is leased by ${SERVE_LEASE_OF[$n]}; skipped"
+      continue
+    fi
     if [ "$reserved" -gt 0 ] && serve_gardening_holds "$data" "$reserved" "$garden" "$n"; then
       [ "$garden_said" = true ] || echo "serve: the last free slot is kept for a gardening ticket (maintenance.share $(config_get maintenance.share))"
       garden_said=true
       continue
     fi
-    # Its Paths overlap nothing running, and a ticket with no Paths runs alone (#152).
-    [ -n "$(pick_free "$data" "$(run_busy)" "$(run_entry "$n")")" ] || continue
+    # Its Paths overlap nothing running, here or leased by another worker, and a ticket with no Paths runs alone (#152).
+    [ -n "$(pick_free "$data" "$(run_busy) $(serve_leased)" "$(run_entry "$n")")" ] || continue
     # A ticket begins with its first session: not a transient resume, nor an M ticket's implementer after its tests.
     begins=true
     if [ -s "$SERVE_DIR/$n.model" ] || { [ "${SERVE_SIZE[$n]}" = M ] && [ -f "$SERVE_COMMON/senior-mode/runs/$n/red-tests" ]; }; then
@@ -112,6 +118,8 @@ serve_poll() {
       ticket_wait=$capped
       continue
     fi
+    # The claim comes first: Status becomes In progress only for the worker that holds the lease.
+    serve_lease_acquire "$n" || continue
     started_before=${#running[@]}
     if [ "${SERVE_SIZE[$n]}" = M ] && { [ ! -f "$SERVE_COMMON/senior-mode/runs/$n/red-tests" ] || [ -f "$RUN_DIR/$n.retest" ]; }; then
       # An M ticket: its red tests come first, from a session of their own (#191); again, with the implementer's
@@ -131,7 +139,9 @@ serve_poll() {
       unset 'RUN_CWD[$n]'
       if run_start "$n"; then running+=("$n"); fi
     fi
-    if [ "$begins" = true ] && [ ${#running[@]} -gt "$started_before" ]; then
+    if [ ${#running[@]} -le "$started_before" ]; then
+      serve_lease_back "$n"
+    elif [ "$begins" = true ]; then
       echo "$(serve_now) $n" | state_append "$SERVE_DIR/ticket-starts"
     fi
   done
@@ -193,18 +203,19 @@ serve_loop() {
   local interval old sleeper steps step size
   local -a running=() RUN_MERGED=() RUN_NOT_DONE=() RUN_REVIEWED=() RUN_NOT_REVIEW=() RUN_WAITING=() RUN_FAILED=() RUN_PRS=()
   local -A RUN_TITLE=() RUN_BRANCH=() RUN_WT=() RUN_MODEL=() RUN_ESCALATED=() RUN_REASON=() RUN_STARTED=() RUN_ROLE=() RUN_CWD=() RUN_BATCH=()
-  local -A SERVE_PR=() SERVE_SHA=() SERVE_SIZE=() SERVE_NOTED=() WD_TICK=() WD_START=() WD_SIG=() WD_BASE=() WD_AT=() WD_TSIZE=() WD_TAT=()
+  local -A SERVE_PR=() SERVE_SHA=() SERVE_SIZE=() SERVE_NOTED=() WD_TICK=() WD_START=() WD_SIG=() WD_BASE=() WD_AT=() WD_TSIZE=() WD_TAT=() SERVE_LEASE_OF=()
   local RUN_WATCH=wd_watch SERVE_STALL SERVE_STARTUP_MIN
   local RUN_TOKEN RUN_SLUG RUN_BASE RUN_DIR RUN_ROOT RUN_STAMP="" RUN_CLAUDE RUN_MERGE RUN_ESCALATE RUN_MAXFAIL RUN_PROTECTION RUN_REQUIRED RUN_GLOBS RUN_ZONES_KNOWN RUN_TIMEOUT
   local RUN_FAILS=0 RUN_STOP="" RUN_ON_EXIT=serve_end RUN_ON_VANISH=serve_vanished RUN_FINISH=serve_finish RUN_PROMPT=serve_prompt RUN_PROMPT_BATCH=serve_prompt_batch RUN_LAUNCH_LOG RUN_RECONCILE=1
   local SERVE_DIR SERVE_COMMON SERVE_TERM=false SERVE_PARALLEL SERVE_PER_HOUR SERVE_TICKETS_PER_HOUR SERVE_MIN_MEM SERVE_COOLDOWN SERVE_GRACE
   local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
-  local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT=""
+  local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT="" SERVE_LEASE_BLOCK=""
   local -A SERVE_TIMEOUT=() SERVE_STUCK=()
   run_prepare serve
   # ADR 0018: under serve everything green merges, unless the repository sets autonomy.merge itself.
   jq -e '(.autonomy // {}) | has("merge")' "$(config_file)" >/dev/null || RUN_MERGE=true
   interval=$(serve_int serve.interval 1)
+  serve_lease_check "$interval"
   SERVE_GRACE=$(serve_int serve.grace 0)
   SERVE_COOLDOWN=$(serve_int serve.breakerCooldown 0)
   SERVE_TICKETS_PER_HOUR=$(serve_int autonomy.ticketsPerHour 0)
@@ -267,6 +278,7 @@ serve_loop() {
     kill "$sleeper" 2>/dev/null || true
   done
   serve_drain
+  serve_lease_sweep ""
   serve_questions
   echo "serve: stopped"
 }

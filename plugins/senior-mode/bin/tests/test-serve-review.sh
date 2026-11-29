@@ -223,8 +223,8 @@ outcome_of 880 delivered UW
 seq881=$(grep '^app-881 ' "$CLAUDE_LOG" | sed -E 's/.*role=//' | paste -sd' ')
 [ "$seq881" = "test-author ticket test-author ticket" ] || fail "UW: #881 sessions: $seq881"
 outcome_of 881 failed UW
-grep -q 'issues/881/labels' "$GH_LOG" || fail "UW: no needs-human after a second wrong test: $(grep 881 "$GH_LOG")"
-grep -q 'issues/880/labels' "$GH_LOG" && fail "UW: needs-human on #880, which was delivered"
+grep -q 'issues/881/labels.*needs-human' "$GH_LOG" || fail "UW: no needs-human after a second wrong test: $(grep 881 "$GH_LOG")"
+grep -q 'issues/880/labels.*needs-human' "$GH_LOG" && fail "UW: needs-human on #880, which was delivered"
 grep -c 'item-edit.*--single-select-option-id o0' "$GH_LOG" | grep -qx 1 || fail "UW: #881 is not back in Backlog: $(grep item-edit "$GH_LOG")"
 config '{}'
 
@@ -243,7 +243,7 @@ session 65-opus-reviewer "" "" limit
 fresh
 once || fail "V: serve failed: $(cat "$work/out")"
 [ "$(cat "$state/limit-until" 2>/dev/null)" = 1800005060 ] || fail "V: reset time not kept: $(cat "$state/limit-until" 2>&1)"
-grep -q 'issues/65/' "$GH_LOG" && fail "V: a usage limit labelled the ticket: $(grep issues/65/ "$GH_LOG")"
+grep 'issues/65/' "$GH_LOG" | grep -vq worker && fail "V: a usage limit labelled the ticket: $(grep issues/65/ "$GH_LOG")"
 grep -q 'item-edit' "$GH_LOG" && ! grep -q -- '--single-select-option-id o4' "$GH_LOG" && fail "V: a status was changed for a reviewer that hit the limit"
 [ -z "$(status_of "$sha" senior-mode/review)" ] || fail "V: a review status was set"
 session 65-opus-reviewer "reviewed: success" "" "" review:success

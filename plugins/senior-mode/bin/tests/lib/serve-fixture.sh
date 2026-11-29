@@ -10,7 +10,7 @@
 # senior-mode/review on the head checked out, "commit" commits a test file). A session started with --resume <id> dies with
 # "No conversation found" when $FIX/resume-fail-<n> exists; $FIX/args-all-<n> has one line per session, $FIX/meta-at-start-<n> the meta it found. gh serves the open pull requests,
 # their statuses and their merge state from $FIX (see the helpers below). systemctl logs its calls to $SYS_LOG. SENIOR_MODE_SERVE_ONCE=1 makes serve poll once, wait for
-# its sessions and exit; SENIOR_MODE_NOW is its clock; SENIOR_MODE_LOADAVG stands in for the load average.
+# its sessions and exit; SENIOR_MODE_NOW is its clock (and the server's, for the leases); SENIOR_MODE_LOADAVG stands in for the load average.
 # shellcheck disable=SC2016,SC2034,SC2154 # jq programs and stub bodies; variables read by the files that source this one
 set -u
 # A file that sets groups=<n> before sourcing this one has its cases in n groups ("if want <k>; then" ... "fi"), run side
@@ -35,7 +35,10 @@ failures=0
 
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
-mkdir -p "$work/stub" "$work/fix" "$work/home"
+mkdir -p "$work/stub" "$work/fix" "$work/home" "$work/lease-server/refs" "$work/lease-server/obj"
+# The leases (spec 327, section 8) are refs of the git database: lib/gh-git-stub.sh is that server, shared by every gh call
+# of the form `api -i -X <method> repos/.../git/...`; its clock is SENIOR_MODE_NOW unless $GH_SERVER/now says otherwise.
+cp "$(dirname "$0")/lib/gh-git-stub.sh" "$work/gh-git"
 cat >"$work/stub/gh" <<'STUB'
 #!/usr/bin/env bash
 shopt -s extglob
@@ -45,6 +48,7 @@ jqf="" prev=""
 for a in "$@"; do [ "$prev" = --jq ] && jqf=$a; prev=$a; done
 respond() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "$*" in
+  "api -i -X "*) exec "$work_git_stub" "$@" ;;
   "api graphql --input -")
     cat >"$FIX/graphql-in"
     if grep -q createProjectV2StatusUpdate "$FIX/graphql-in"; then
@@ -254,6 +258,7 @@ cat >"$work/stub/loginctl" <<'STUB'
 echo "Linger=$(cat "$FIX/linger")"
 STUB
 chmod +x "$work/stub/"*
+export work_git_stub="$work/gh-git" GH_SERVER="$work/lease-server"
 export PATH="$work/stub:$PATH" GH_LOG="$work/gh.log" CLAUDE_LOG="$work/claude.log" SYS_LOG="$work/sys.log" CURL_LOG="$work/curl.log" FIX="$work/fix" \
   SENIOR_MODE_RETRY_DELAY=0 XDG_DATA_HOME="$work/xdg" SENIOR_MODE_POLL=0.1 CLAUDE_CONFIG_DIR="$work/claude-home" \
   SENIOR_MODE_PROBE_RETRY=0 SENIOR_MODE_MANAGED_SETTINGS="$work/managed-settings.json" XDG_CONFIG_HOME="$work/cfg" USER=tester \

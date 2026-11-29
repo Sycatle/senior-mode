@@ -93,7 +93,7 @@ grep -q 'issues/166/comments.*merging is off' "$GH_LOG" || fail "W: merge off is
 config '{}'
 st "$sha66" "senior-mode/ci success" "senior-mode/review success" "senior-mode/security pending"
 once || fail "W: serve failed: $(cat "$work/out")"
-grep -q 'issues/.*/labels\|issues/.*/comments' "$GH_LOG" && fail "W: a transient blocker got needs-human: $(cat "$GH_LOG")"
+grep -q 'issues/.*/labels.*needs-human\|issues/.*/comments' "$GH_LOG" && fail "W: a transient blocker got needs-human: $(cat "$GH_LOG")"
 grep -q 'Waiting for a human.*senior-mode/security not green' "$work/out" || fail "W: the transient wait is not said: $(cat "$work/out")"
 green "$sha66"
 # A pull request over its size budget only warns (ADR 0034) and merges; one that is not ready for its tickets (#297):
@@ -116,7 +116,7 @@ once || fail "X: serve failed: $(cat "$work/out")"
 grep -q '^pr merge' "$GH_LOG" && fail "X: merged a batch without a commit for #67"
 grep -q '^app-66 sonnet run=1 role=ticket$' "$CLAUDE_LOG" || fail "X: the gap did not resume the ticket session: $(cat "$CLAUDE_LOG") $(cat "$work/out")"
 { grep -q 'no commit references #67' "$state/66.prompt" && grep -q 'Refs #n' "$state/66.prompt"; } || fail "X: the prompt lacks the gap or its fix: $(cat "$state/66.prompt")"
-grep -q 'issues/166/labels' "$GH_LOG" && fail "X: a mechanical gap got needs-human: $(cat "$GH_LOG")"
+grep -q 'issues/166/labels.*needs-human' "$GH_LOG" && fail "X: a mechanical gap got needs-human: $(cat "$GH_LOG")"
 # Its rounds used up (autonomy.fixRounds 0 here): needs-human, with the gap named.
 config '{"fixRounds": 0}'
 fresh

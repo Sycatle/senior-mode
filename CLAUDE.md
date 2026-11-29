@@ -16,6 +16,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `common.sh`: defaults, `die`, config (`config_get`), `gh_retry`, small shared helpers.
 - `config.sh`: the schema walker, `config validate`, the layers, `config_get`, `config explain`, overrides and process
   profiles (schema in `plugins/senior-mode/schema/`, shipped profiles in `plugins/senior-mode/profiles/`).
+- `models.sh`: the routing table (`model_resolve`, `config explain models.<role>.<size>.<type>`, ties and floors of `config validate`).
 - `doctor.sh`: `doctor` (installation checks, fixes, customization summary).
 - `state.sh`: `state_write` (tmp + `mv`), `state_update` (flock), `state_get`/`state_num`/`state_json` (tolerant readers).
   Every write under the serve dir goes through it (`.github/scripts/state-writes.sh` checks `run.sh` and `serve*.sh`).
@@ -23,8 +24,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `architecture.sh`: `architecture` (the generated map and its block in `docs/architecture.md`).
 - `rules.sh`: `rules-check` (the code rules engine: packs in `plugins/senior-mode/rules/`, pattern and tool rules on the diff, `rules.off`).
 - `ratchet.sh`: `ratchet` (the lint and coverage baseline of legacy code, `ratchet-check` step of `check`, `check --update-baseline`).
-- `release.sh`: `release` (release-please).
-- `check.sh`: `check`, spec drift, `security_verdict`, `publish`.
+- `release.sh`: `release` (release-please). `check.sh`: `check`, spec drift, `security_verdict`, `publish`.
 - `journeys.sh`: the `journeys` step of `check` (journeys declared in accepted specs, selected by the diff, each with its test file).
 - `shots.sh`: UI pull requests (`ui_pr`, `ui_predicted`: `ui.paths`, the label `ui`), their preview and screenshots (epic #389).
 - `characterize.sh`: `untested` (files with no tests that need a characterization commit, `--check`), the pinned-edit gate of `ready`.

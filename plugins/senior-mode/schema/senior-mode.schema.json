@@ -333,18 +333,55 @@
     },
     "models": {
       "type": "array",
-      "description": "Routing rows: the model of a role, at a size. `retro` proposes edits of it as a pull request that a human merges (#365); the plugin reads the rows at launch with the routing table of #406.",
+      "description": "Routing rows: the model of a role, at a size and for a type of ticket (spec 330 §5.1). The row with the most match dimensions wins, then the highest layer. `retro` proposes edits of it as a pull request that a human merges (#365).",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["model"],
         "properties": {
-          "role": { "type": "string", "minLength": 1, "description": "A role of the daemon (`implementer`, `reviewer`, ...) or `*`." },
+          "role": { "type": "string", "minLength": 1, "description": "A role of the daemon (`implementer`, `reviewer`, ...), a custom role or `*`; absent means any." },
           "size": { "type": ["string", "array"], "description": "A Size (`S`, `M`, `L`) or a list of them; absent means any." },
           "type": { "type": ["string", "array"], "description": "A ticket type or a list of them; absent means any." },
           "model": { "type": "string", "minLength": 1 },
           "effort": { "type": "string", "minLength": 1 },
-          "tier": { "type": "integer", "minimum": 1, "maximum": 3, "description": "The tier of a model that is not haiku (1), sonnet (2) or opus (3)." }
+          "provider": { "type": "string", "minLength": 1, "description": "A name of `providers`: the environment the session gets (spec 330 §5.5)." },
+          "tier": { "type": "integer", "minimum": 1, "maximum": 3, "description": "The tier of a model that is not haiku (1), sonnet (2) or opus (3); the floors compare tiers (spec 330 §5.4)." },
+          "escalate": {
+            "type": "array",
+            "description": "Steps taken after that many failed sessions of the role on the ticket (spec 330 §5.3). A step cannot lower the tier.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["after", "model"],
+              "properties": {
+                "after": { "type": "integer", "minimum": 1 },
+                "model": { "type": "string", "minLength": 1 },
+                "effort": { "type": "string", "minLength": 1 },
+                "provider": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "fallback": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model"],
+            "description": "The model used when the row's model keeps failing as transient (spec 330 §5.3).",
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "effort": { "type": "string", "minLength": 1 },
+              "provider": { "type": "string", "minLength": 1 }
+            }
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Limits of the role on a ticket, checked between sessions (spec 330 §5.3).",
+            "properties": {
+              "sessions": { "type": "integer", "minimum": 1 },
+              "minutes": { "type": "integer", "minimum": 1 },
+              "cost": { "type": "number", "minimum": 0 }
+            }
+          }
         }
       }
     },

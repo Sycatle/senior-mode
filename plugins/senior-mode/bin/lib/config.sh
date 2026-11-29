@@ -13,12 +13,16 @@ CONFIG_SCHEMA_URL=https://raw.githubusercontent.com/Sycatle/senior-mode/main/plu
 # shellcheck disable=SC2016 # a jq program, not shell
 CONFIG_DEFS='
 def lev($s; $t):
-  ($s | explode) as $a | ($t | explode) as $b
-  | reduce range(0; $a | length) as $i ([range(0; ($b | length) + 1)];
-      . as $prev
-      | reduce range(0; $b | length) as $j ([$i + 1];
-          . + [[$prev[$j + 1] + 1, .[$j] + 1, $prev[$j] + (if $a[$i] == $b[$j] then 0 else 1 end)] | min]))
-  | .[-1];
+  ($s | explode) as $a | ($t | explode) as $b | ($b | length) as $m
+  | reduce range(0; $a | length) as $i ({p2: null, p: [range(0; $m + 1)]};
+      . as $st | $st.p as $p | $st.p2 as $p2
+      | (reduce range(0; $m) as $j ([$i + 1];
+          . as $c
+          | ([$p[$j + 1] + 1, $c[$j] + 1, $p[$j] + (if $a[$i] == $b[$j] then 0 else 1 end),
+              (if $i > 0 and $j > 0 and $a[$i] == $b[$j - 1] and $a[$i - 1] == $b[$j] then $p2[$j - 1] + 1 else empty end)] | min) as $v
+          | $c + [$v])) as $row
+      | {p2: $p, p: $row})
+  | .p[-1];
 def closest($key; $cands):
   ($key | ascii_downcase) as $k
   | ([$cands[] | {c: ., d: lev($k; ascii_downcase)}] | sort_by(.d) | first) as $best
@@ -323,6 +327,10 @@ config_resolve() { # [--validate]
     | select(.rule as $r | $lifted | any(.rule == $r) | not)
     | {level: "warning", layer: "repository", path: "process.lifts", message: "the lift of \(.rule) lifts nothing: the profile keeps the gate"}]' <<<"$findings")
   merged=$(jq -c --arg n "$name" --argjson g "$gates" '.process = ((.process // {}) + {profile: $n, gates: $g})' <<<"$merged")
+  # The routing table: ties between rows of one layer and the floors of the reviewers (models.sh).
+  if [ "$validate" = true ]; then
+    findings=$(jq -sc --argjson f "$findings" '$f + .' <<<"$(models_findings "$layers" "$merged")")
+  fi
   jq -nc --argjson layers "$layers" --argjson merged "$merged" --argjson findings "$findings" --argjson lifted "$lifted" \
     --argjson prof "$prof" '{layers: $layers, merged: $merged, findings: $findings, lifted: $lifted,
     profile: {name: $prof.name, origin: $prof.origin, chain: $prof.chain, description: $prof.description}}'
@@ -434,6 +442,10 @@ session_timeout() {
 config_explain() {
   local key=${1:-} res
   [ -n "$key" ] || usage
+  if [[ $key =~ ^models\.[^.]+\.[^.]*\.[^.]*$ ]]; then
+    models_explain "$key"
+    return
+  fi
   res=$(config_resolve --validate)
   jq -e --arg k "$key" '(try (.merged | getpath($k | split("."))) catch null) != null' <<<"$res" >/dev/null ||
     die "unknown config key: $key"

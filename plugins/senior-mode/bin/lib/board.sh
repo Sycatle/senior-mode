@@ -913,6 +913,75 @@ ready_delivery() {
   esac
 }
 
+# Whether the changed file $1 is a lockfile: it never counts as outside the Paths of a ticket (#732).
+paths_lockfile() {
+  case ${1##*/} in
+    *.lock | package-lock.json | npm-shrinkwrap.json | pnpm-lock.yaml | bun.lockb | go.sum) return 0 ;;
+  esac
+  return 1
+}
+
+# senior-mode ready --touched <pr>: the Paths of the ticket the pull request $2 of $1 (owner/name) closes against
+# `git diff --name-only --no-renames <base>...<head>` (#732, spec 327 section 3). `outside` are the files that match no
+# declared glob (lockfiles apart), `unused` the declared globs that match no file. An outside file widens the field to
+# the declared globs plus the outside files, and the ticket gets one comment that starts with the marker
+# `<!-- paths-gap: outside=N unused=M -->`, which `retro` reads. No outside file, no write: a rerun, the field being
+# widened, finds none. A pull request that closes no ticket or several is not compared (one Paths field per ticket).
+# $3 = true only says what would happen.
+ready_touched() {
+  local slug=$1 pr=$2 dry=${3:-false} info tickets=() n base head files declared glob f outside=() unused=() widened note list unused_list=""
+  info=$(gh_retry pr view "$pr" --repo "$slug" --json baseRefName,headRefName,headRefOid,body) || die "cannot read pull request #$pr"
+  mapfile -t tickets < <(pr_closed_tickets "$(jq -r '.body // ""' <<<"$info")")
+  if [ "${#tickets[@]}" -ne 1 ]; then
+    echo "pull request #$pr closes ${#tickets[@]} tickets: Paths not compared (it takes exactly one)"
+    return 0
+  fi
+  n=${tickets[0]}
+  base=$(jq -r '.baseRefName' <<<"$info")
+  for f in "origin/$base" "$base"; do
+    git rev-parse -q --verify "$f^{commit}" >/dev/null && base=$f && break
+  done
+  git rev-parse -q --verify "$base^{commit}" >/dev/null || die "cannot read the base of pull request #$pr ($base)"
+  for f in "$(jq -r '.headRefOid' <<<"$info")" "origin/$(jq -r '.headRefName' <<<"$info")" "$(jq -r '.headRefName' <<<"$info")"; do
+    git rev-parse -q --verify "$f^{commit}" >/dev/null && head=$f && break
+  done
+  [ -n "${head:-}" ] || die "cannot read the head of pull request #$pr: fetch its branch first"
+  files=$(git -c core.quotePath=false diff --name-only --no-renames "$base...$head") || die "cannot compare $base with $head"
+  declared=$(item_get "$n" Paths) || exit 1
+  declared=$(tr -s ', \t' '\n' <<<"${declared//[\[\]\"\']/}" | grep -v '^$' || true)
+  while IFS= read -r f; do
+    [ -n "$f" ] && ! paths_lockfile "$f" || continue
+    [ -n "$declared" ] && [ -n "$(protected_match "$(jq -Rsc 'split("\n") | map(select(. != ""))' <<<"$declared")" <<<"$f")" ] || outside+=("$f")
+  done <<<"$files"
+  while IFS= read -r glob; do
+    [ -n "$glob" ] || continue
+    [ -n "$(protected_match "$(jq -nc --arg g "$glob" '[$g]')" <<<"$files")" ] || unused+=("$glob")
+  done <<<"$declared"
+  if [ "${#outside[@]}" -eq 0 ]; then
+    echo "pull request #$pr: no gap between its files and the Paths of #$n"
+    return 0
+  fi
+  widened=$( { printf '%s\n' "$declared"; printf '%s\n' "${outside[@]}"; } | grep -v '^$' | paste -sd, -)
+  list=$(printf '%s\n' "${outside[@]}" | paste -sd, - | sed 's/,/, /g')
+  [ "${#unused[@]}" -eq 0 ] || unused_list=$(printf '%s\n' "${unused[@]}" | paste -sd, - | sed 's/,/, /g')
+  echo "pull request #$pr: outside=${#outside[@]} unused=${#unused[@]} for #$n: $list"
+  if [ "$dry" = true ]; then
+    echo "#$n Paths would be $widened"
+    return 0
+  fi
+  item_set "$n" Paths "$widened" || die "cannot write the Paths of #$n"
+  if [ -z "$declared" ]; then
+    note="This ticket had no Paths; the field is filled from the files of pull request #$pr."
+  else
+    note="Pull request #$pr touches files outside the Paths of this ticket; the field now adds them."
+  fi
+  gh_bound api "repos/$slug/issues/$n/comments" -f body="<!-- paths-gap: outside=${#outside[@]} unused=${#unused[@]} -->
+senior-mode: $note
+Outside: $list
+Unused: ${unused_list:-none}
+Paths: $widened" >/dev/null || echo "#$n: could not comment on the ticket" >&2
+}
+
 # The opt-in of a person (#612): the milestones and tickets whose Backlog tickets `ready --optin` makes Ready by rule.
 # It lives in the clone's serve dir, `ready-optin` (JSON {milestones, tickets}), so it needs no board change and is per machine.
 ready_optin_file() {
@@ -937,7 +1006,8 @@ ready_optin_add() {
   ready_optin_merge "$(ready_optin_read)" "$1" "$2" | state_write "$file"
 }
 
-# senior-mode ready [--pr <n> | --milestone <m>... | --optin | <n>...] [--dry-run]: tickets become Ready by rule, with no human step (#154).
+# senior-mode ready [--pr <n> | --touched <n> | --milestone <m>... | --optin | <n>...] [--dry-run]: tickets become Ready by rule, with no human step (#154).
+# --touched <n> (#732) compares the files of pull request n with the Paths of its ticket (ready_touched) and nothing else.
 # --milestone and the ticket numbers add to the opt-in (#612) and consider those tickets at once; --optin (what serve calls) considers
 # the opted-in tickets, human-filed or not, and leaves one with an open blocker in Backlog, unlabelled, for a later run.
 # Candidates are the Backlog tickets without `needs-human` or `needs-info`: with --pr, those the merged
@@ -948,7 +1018,7 @@ ready_optin_add() {
 # It always ends with a summary line (#610): the tickets considered and what became of them, and the open tickets
 # it skipped, by reason; with no candidate, "no candidate: <reason>" with the counts.
 ready() {
-  local pr="" dry=false slug info items zones hier nums="null" it n why considered=0 made=0 held=0 skipped line
+  local pr="" touched="" dry=false slug info items zones hier nums="null" it n why considered=0 made=0 held=0 skipped line
   local optin=false add_m="[]" add_t="[]" cur="" named uig bad inter=0
   while [ $# -gt 0 ]; do
     case $1 in
@@ -961,6 +1031,11 @@ ready() {
         [ -n "${2:-}" ] || usage
         add_m=$(jq -c --arg m "$2" '. + [$m]' <<<"$add_m")
         optin=true
+        shift
+        ;;
+      --touched)
+        [[ ${2:-} =~ ^[1-9][0-9]*$ ]] || usage
+        touched=$2
         shift
         ;;
       --optin) optin=true ;;
@@ -976,6 +1051,11 @@ ready() {
   done
   [ -z "$pr" ] || [ "$optin" = false ] || usage
   slug=$(repo_slug)
+  if [ -n "$touched" ]; then
+    [ -z "$pr" ] && [ "$optin" = false ] || usage
+    ready_touched "$slug" "$touched" "$dry"
+    return
+  fi
   if [ "$optin" = true ]; then
     cur=$(ready_optin_read)
     if [ "$add_m$add_t" != "[][]" ]; then

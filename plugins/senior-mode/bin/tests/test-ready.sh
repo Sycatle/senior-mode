@@ -726,5 +726,99 @@ ready --pr 110 --dry-run || fail "V: dry run failed: $(cat "$work/err")"
 said '^#70 would get interactive: \.githooks/pre-push$' || fail "V: dry run: $(cat "$work/out")"
 logged "/labels" && fail "V: dry run labelled"
 
+# W: `ready --touched <pr>` compares the Paths of the ticket the pull request closes with the files it changes (#732, spec 327 §3):
+# the files outside the Paths (lockfiles never count) widen the field and are recorded by a `paths-gap` marker on the ticket.
+jq '.project.fields.Paths = {id: "F_P"}' "$repo/.claude/senior-mode.json" >"$work/cfg" && mv "$work/cfg" "$repo/.claude/senior-mode.json"
+gitc() { git -C "$repo" -c user.name=t -c user.email=t@t -c commit.gpgsign=false "$@"; }
+gitc checkout -q --orphan w-main
+gitc rm -rfq --cached . 2>/dev/null
+: >"$repo/README"
+gitc add README
+gitc commit -q -m base
+paths_item() { # ticket paths (empty: the field has none)
+  jq -nc --arg p "$2" '{data: {repository: {issue: {projectItems: {nodes: [{project: {id: "PVT_1"},
+    fieldValues: {nodes: ($p | if . == "" then [] else [{text: ., field: {name: "Paths"}}] end)}}]}}}}}' >"$FIX/item-$1.json"
+}
+touched_pr() { # pull-request closes-text file...: a branch of main that adds the files, and its pull request
+  local n=$1 body=$2 f
+  shift 2
+  gitc checkout -q -b "feat/$n" w-main
+  for f in "$@"; do mkdir -p "$repo/$(dirname "$f")"; echo "$n" >"$repo/$f"; gitc add "$f"; done
+  gitc commit -q -m "feat: $n" --allow-empty
+  jq -nc --arg b "$body" --arg h "feat/$n" --arg o "$(gitc rev-parse HEAD)" '{state: "OPEN", baseRefName: "w-main", headRefName: $h, headRefOid: $o, body: $b}' >"$FIX/pr-$n.json"
+  gitc checkout -q w-main
+}
+gap_comments() { grep -cF "api repos/acme/app/issues/$1/comments" "$GH_LOG" || true; }
+nowrite() { ! logged "/comments" && ! logged "item-edit"; }
+field_set() { grep -cF -- "--field-id F_P --text $1" "$GH_LOG" || true; }
+
+# W1: a file outside the Paths widens the field to the declared globs plus the file, with one comment.
+paths_item 200 "src/a/**"
+touched_pr 300 "Closes #200" src/a/x.ts src/b/y.ts
+ready --touched 300 || fail "W1: ready --touched failed: $(cat "$work/err")"
+[ "$(field_set 'src/a/**,src/b/y.ts')" -eq 1 ] || fail "W1: the field is not src/a/**,src/b/y.ts: $(cat "$GH_LOG")"
+[ "$(gap_comments 200)" -eq 1 ] || fail "W1: expected one comment on #200: $(cat "$GH_LOG")"
+grep -F 'issues/200/comments' "$GH_LOG" | grep -qF '<!-- paths-gap: outside=1 unused=0 -->' || fail "W1: no marker in the comment: $(cat "$GH_LOG")"
+logged 'Outside: src/b/y.ts' || fail "W1: the comment does not list the file: $(cat "$GH_LOG")"
+said 'outside=1' || fail "W1: not reported: $(cat "$work/out")"
+
+# W2: a second run, the field being widened, changes nothing.
+paths_item 200 "src/a/**,src/b/y.ts"
+ready --touched 300 || fail "W2: ready --touched failed: $(cat "$work/err")"
+nowrite || fail "W2: the second run wrote: $(cat "$GH_LOG")"
+said 'no gap' || fail "W2: not said: $(cat "$work/out")"
+
+# W3: a lockfile beyond the Paths is no gap, whichever lockfile and wherever it is.
+paths_item 201 "src/a/**"
+touched_pr 301 "Closes #201" src/a/x.ts package-lock.json web/pnpm-lock.yaml Cargo.lock
+ready --touched 301 || fail "W3: ready --touched failed: $(cat "$work/err")"
+nowrite || fail "W3: a lockfile made a gap: $(cat "$GH_LOG")"
+said 'no gap' || fail "W3: not said: $(cat "$work/out")"
+
+# W4: a ticket with no Paths gets the touched files (lockfiles left out) and a comment that says it had none.
+paths_item 202 ""
+touched_pr 302 "Closes #202" src/a/x.ts src/b/y.ts package-lock.json
+ready --touched 302 || fail "W4: ready --touched failed: $(cat "$work/err")"
+[ "$(field_set 'src/a/x.ts,src/b/y.ts')" -eq 1 ] || fail "W4: the field is not the diff: $(cat "$GH_LOG")"
+grep -F 'issues/202/comments' "$GH_LOG" | grep -qF '<!-- paths-gap: outside=2 unused=0 -->' || fail "W4: no marker: $(cat "$GH_LOG")"
+logged 'This ticket had no Paths' || fail "W4: the comment does not say the ticket had none: $(cat "$GH_LOG")"
+
+# W5: only declared Paths touched, one glob unused: no marker, no widening.
+paths_item 203 "src/a/**, docs/**"
+touched_pr 303 "Closes #203" src/a/x.ts
+ready --touched 303 || fail "W5: ready --touched failed: $(cat "$work/err")"
+nowrite || fail "W5: an unused glob made a gap: $(cat "$GH_LOG")"
+said 'no gap' || fail "W5: not said: $(cat "$work/out")"
+
+# W6: an outside file and unused globs: both counts are in the marker.
+paths_item 204 "src/a/**, docs/**"
+touched_pr 304 "Closes #204" src/b/y.ts
+ready --touched 304 || fail "W6: ready --touched failed: $(cat "$work/err")"
+grep -F 'issues/204/comments' "$GH_LOG" | grep -qF '<!-- paths-gap: outside=1 unused=2 -->' || fail "W6: no marker: $(cat "$GH_LOG")"
+[ "$(field_set 'src/a/**,docs/**,src/b/y.ts')" -eq 1 ] || fail "W6: the field is not widened: $(cat "$GH_LOG")"
+
+# W7: --dry-run says the gap and writes nothing.
+paths_item 205 "src/a/**"
+touched_pr 305 "Closes #205" src/b/y.ts
+ready --touched 305 --dry-run || fail "W7: dry run failed: $(cat "$work/err")"
+nowrite || fail "W7: dry run wrote: $(cat "$GH_LOG")"
+said 'would' || fail "W7: dry run does not say what would happen: $(cat "$work/out")"
+
+# W8: a pull request that closes no ticket, or several, is not compared; a bad call or an unreadable head fails.
+touched_pr 306 "no ticket here" src/b/y.ts
+ready --touched 306 || fail "W8: a pull request with no ticket failed: $(cat "$work/err")"
+said 'not compared' || fail "W8: not skipped: $(cat "$work/out")"
+nowrite || fail "W8: a pull request with no ticket wrote"
+touched_pr 307 "Closes #200, Closes #201" src/b/y.ts
+ready --touched 307 || fail "W8: a batch failed: $(cat "$work/err")"
+said 'not compared' || fail "W8: a batch was compared: $(cat "$work/out")"
+nowrite || fail "W8: a batch wrote"
+ready --touched abc 2>/dev/null && fail "W8: --touched abc accepted"
+ready --touched 300 --pr 100 2>/dev/null && fail "W8: --touched with --pr accepted"
+ready --touched 300 --optin 2>/dev/null && fail "W8: --touched with --optin accepted"
+jq -c '.headRefOid = "0000000000000000000000000000000000000001" | .headRefName = "gone"' "$FIX/pr-300.json" >"$FIX/pr-308.json"
+ready --touched 308 && fail "W8: an unreadable head accepted"
+grep -q 'cannot' "$work/err" || fail "W8: unreadable head not explained: $(cat "$work/err")"
+
 [ "$failures" -eq 0 ] && echo "ready: all cases pass"
 exit "$((failures > 0))"

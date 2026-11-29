@@ -38,6 +38,7 @@ DEFAULTS='{
   "bestOf": { "n": 1 },
   "architecture": { "rules": [] },
   "ratchet": { "patchCoverage": 80 },
+  "performance": { "bundle": { "tolerance": "5kB", "budgets": {} } },
   "github": { "protection": "", "requiredChecks": true },
   "deploy": { "previews": "platform" },
   "org": { "inherit": true, "repo": ".github", "path": "senior-mode", "ref": "" }

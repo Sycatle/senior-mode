@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the performance rules of `senior-mode check` (#472): a foreign key added without an index (#744), the linter of the migrations (#747), the benchmark of a hot path (#758), the benchmarks of tier 3 (#761). Offline: each case is a
+# Tests for the performance rules of `senior-mode check` (#472): a foreign key added without an index (#744), the linter of the migrations (#747), the benchmark of a hot path (#758), the benchmarks of tier 3 (#761), the bundle budget (#502). Offline: each case is a
 # branch off main in a fixture repository.
 set -u
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode
@@ -331,6 +331,186 @@ config "$cat_config"
 run3 || fail "tier 3 on a diff outside the hot paths fails: $(cat "$work/out")"
 grep -q "perf" "$work/out" && fail "the perf step runs outside the hot paths: $(cat "$work/out")"
 printf '%s\n' "$base_config" >"$repo/.claude/senior-mode.json"
+
+# Bundle budget (#502): a web project whose build reports JavaScript per route. The build output is a fixture the build command copies
+# into .next; the sizes are those of gzip -9 on the files, summed per route with the shared chunk.
+web=$work/web
+nx=$work/next
+git init -q -b main "$web"
+repo=$web
+export NX=$nx
+mkdir -p "$web/.claude" "$web/src"
+printf '.next/\n' >"$web/.gitignore"
+# shellcheck disable=SC2016 # the build script expands NX when it runs
+echo 'rm -rf .next && cp -r "$NX" .next' >"$web/build.sh"
+echo 'export const a = 1' >"$web/src/a.ts"
+web_config='{"audit":false,"preset":"node","framework":"next","commands":{"build":"bash build.sh"},"checks":[{"name":"lint","run":"true"}]}'
+wconfig() { printf '%s\n' "$1" >"$repo/.claude/senior-mode.json"; }
+slug() { printf '%s' "$1" | tr -c 'a-z0-9' '_'; }
+gz() { gzip -9 -n -c "$1" | wc -c; }
+# chunk <name> <bytes>: an incompressible chunk, the same bytes each time a name and a size come back.
+chunk() {
+  local f="$work/chunks/$1-$2.js"
+  [ -f "$f" ] || { mkdir -p "$work/chunks"; head -c "$2" /dev/urandom >"$f"; }
+  cp "$f" "$nx/static/chunks/$1.js"
+}
+# web_build <route>:<bytes>...: the app router output of a build, every route with the shared chunk and a stylesheet.
+web_build() {
+  local a r pages='{}'
+  rm -rf "$nx"
+  mkdir -p "$nx/static/chunks"
+  chunk main 2000
+  for a in "$@"; do
+    r=${a%%:*}
+    chunk "p$(slug "$r")" "${a#*:}"
+    pages=$(jq -c --arg k "${r%/}/page" --arg f "static/chunks/p$(slug "$r").js" '. + {($k): ["static/chunks/main.js", $f, "static/css/a.css"]}' <<<"$pages")
+  done
+  jq -nc --argjson p "$pages" '{pages: ($p + {"/layout": ["static/chunks/main.js"]})}' >"$nx/app-build-manifest.json"
+}
+# size_of <route> <bytes>: what the gzip size of that route is, from the fixture files.
+size_of() { echo $(($(gz "$work/chunks/main-2000.js") + $(gz "$work/chunks/p$(slug "$1")-$2.js"))); }
+bundle_json() { jq -nc --argjson b "$1" '{version: 1, createdAt: "2026-11-29", bundle: $b}'; }
+wbranch() {
+  n=$((n + 1))
+  git_ checkout -q -- .
+  git_ checkout -q main
+  git_ checkout -q -b "w$n"
+  echo "export const v$n = $n" >>"$repo/src/a.ts"
+  git_ add -A
+  git_ commit -q -m "feat: change $n"
+  wconfig "$web_config"
+}
+runu() { (cd "$repo" && "$cli" check --update-baseline) >"$work/out" 2>&1; }
+runr() { (cd "$repo" && "$cli" ratchet "$@") >"$work/out" 2>&1; }
+b_root=$(web_build "/:20000" "/blog:30000"; size_of / 20000)
+b_blog=$(size_of /blog 30000)
+bundle_json "{\"/\": $b_root, \"/blog\": $b_blog}" >"$web/.claude/ratchet-baseline.json"
+wconfig "$web_config"
+git_ add -A
+git_ commit -q -m "chore: base"
+
+# The build output compared with `bundle` of the baseline: a route that did not move passes, and the step runs.
+wbranch
+web_build "/:20000" "/blog:30000"
+run || fail "a bundle that did not move fails: $(cat "$work/out")"
+grep -q "ok    ratchet" "$work/out" || fail "the ratchet step did not run on a bundle baseline: $(cat "$work/out")"
+runr || fail "ratchet with a bundle baseline fails: $(cat "$work/out")"
+grep -q "^bundle: 2 routes in the baseline, 2 measured" "$work/out" || fail "the bundle is not shown by ratchet: $(cat "$work/out")"
+
+# A route larger than its baseline by more than the tolerance (5 kB gzip) fails naming the route and both sizes; the other routes are not named.
+wbranch
+web_build "/:20000" "/blog:38000"
+run && fail "a route 8 kB over its baseline passes: $(cat "$work/out")"
+grep -q "FAIL  ratchet" "$work/out" || fail "the ratchet step is not reported as failed: $(cat "$work/out")"
+now=$(size_of /blog 38000)
+grep -q "bundle /blog: $now B gzip, the baseline says $b_blog B (+$((now - b_blog)) B, more than the 5000 B tolerance)" "$work/out" || fail "route and both sizes not named: $(cat "$work/out")"
+grep -q "bundle /:" "$work/out" && fail "a route that did not move is named: $(cat "$work/out")"
+
+# Within the tolerance it passes.
+wbranch
+web_build "/:20000" "/blog:34000"
+run || fail "a route 4 kB over its baseline fails: $(cat "$work/out")"
+
+# performance.bundle.tolerance replaces the default.
+wbranch
+web_build "/:20000" "/blog:32000"
+wconfig "$(jq -c '.performance.bundle.tolerance = "1kB"' <<<"$web_config")"
+run && fail "a route 2 kB over a 1 kB tolerance passes: $(cat "$work/out")"
+grep -q "more than the 1000 B tolerance" "$work/out" || fail "the configured tolerance not named: $(cat "$work/out")"
+wbranch
+web_build "/:20000" "/blog:38000"
+wconfig "$(jq -c '.performance.bundle.tolerance = "10kB"' <<<"$web_config")"
+run || fail "a route 8 kB over a 10 kB tolerance fails: $(cat "$work/out")"
+
+# performance.bundle.budgets["<route>"] replaces the baseline of the route: a higher budget lets it grow, a lower one holds it.
+wbranch
+web_build "/:20000" "/blog:42000"
+wconfig "$(jq -c '.performance.bundle.budgets = {"/blog": "40kB"}' <<<"$web_config")"
+run || fail "a route under its budget plus the tolerance fails: $(cat "$work/out")"
+wbranch
+web_build "/:20000" "/blog:30000"
+wconfig "$(jq -c '.performance.bundle.budgets = {"/blog": "20kB"}' <<<"$web_config")"
+run && fail "a route over its budget passes: $(cat "$work/out")"
+grep -q "bundle /blog: $b_blog B gzip, the budget says 20000 B" "$work/out" || fail "the budget not named: $(cat "$work/out")"
+wbranch
+web_build "/:20000" "/blog:25000"
+wconfig "$(jq -c '.performance.bundle.budgets = {"/blog": "25kB"}' <<<"$web_config")"
+run || fail "a route under its budget is stale or fails: $(cat "$work/out")"
+
+# A route smaller than its baseline is `baseline stale` until `check --update-baseline` lowers it, and the update never raises an entry.
+wbranch
+web_build "/:20000" "/blog:25000"
+run && fail "a route smaller than its baseline passes: $(cat "$work/out")"
+grep -q "baseline stale: run senior-mode check --update-baseline" "$work/out" || fail "baseline stale not reported: $(cat "$work/out")"
+grep -q "bundle /blog: $(size_of /blog 25000) B, the baseline says $b_blog B" "$work/out" || fail "the stale route not named: $(cat "$work/out")"
+runu || fail "update-baseline fails on a smaller route: $(cat "$work/out")"
+[ "$(jq '.bundle["/blog"]' "$repo/.claude/ratchet-baseline.json")" = "$(size_of /blog 25000)" ] || fail "the baseline was not lowered: $(cat "$repo/.claude/ratchet-baseline.json")"
+run || fail "the check fails after the baseline is lowered: $(cat "$work/out")"
+wbranch
+web_build "/:23000" "/blog:30000"
+runu || fail "update-baseline fails on a bigger route: $(cat "$work/out")"
+[ "$(jq '.bundle["/"]' "$repo/.claude/ratchet-baseline.json")" = "$b_root" ] || fail "update-baseline raised an entry: $(cat "$repo/.claude/ratchet-baseline.json")"
+
+# A new route is never rejected, and is recorded on update.
+wbranch
+web_build "/:20000" "/blog:30000" "/pricing:90000"
+run || fail "a new route is rejected: $(cat "$work/out")"
+runu || fail "update-baseline fails with a new route: $(cat "$work/out")"
+[ "$(jq '.bundle["/pricing"]' "$repo/.claude/ratchet-baseline.json")" = "$(size_of /pricing 90000)" ] || fail "the new route is not recorded: $(cat "$repo/.claude/ratchet-baseline.json")"
+
+# size-limit through performance.bundle.command: its JSON names the route, the size and, when it knows, the modules; the largest is named.
+wbranch
+export SL_OUT=$work/size-limit.json
+jq -nc --argjson s "$((b_blog + 8000))" --argjson r "$b_root" '[{name: "/", size: $r}, {name: "/blog", size: $s, modules: [{name: "dayjs", size: 2000}, {name: "chart.js", size: 9000}]}]' >"$SL_OUT"
+wconfig "$(jq -c '.performance.bundle.command = "cat \"$SL_OUT\""' <<<"$web_config")"
+rm -rf "$nx"
+run && fail "a size-limit route 8 kB over its baseline passes: $(cat "$work/out")"
+grep -q "bundle /blog: $((b_blog + 8000)) B gzip, the baseline says $b_blog B (+8000 B, more than the 5000 B tolerance); largest module: chart.js (9000 B)" "$work/out" || fail "size-limit route, sizes and module not named: $(cat "$work/out")"
+jq -nc --argjson s "$((b_blog + 1000))" --argjson r "$b_root" '[{name: "/", size: $r}, {name: "/blog", size: $s}]' >"$SL_OUT"
+run || fail "a size-limit route within the tolerance fails: $(cat "$work/out")"
+
+# No build output per route: `bundle: not measured`, with the key to set, and the check does not fail.
+wbranch
+wconfig '{"audit":false,"checks":[{"name":"lint","run":"true"}]}'
+run || fail "a project with a bundle baseline and no bundle command fails: $(cat "$work/out")"
+grep -q "bundle: not measured: no bundle command: set performance.bundle.command" "$work/out" || fail "bundle: not measured not reported: $(cat "$work/out")"
+wbranch
+web_build
+run || fail "a build with no route fails: $(cat "$work/out")"
+grep -q "bundle: not measured: the build wrote no JavaScript per route.*set performance.bundle.command" "$work/out" || fail "an empty build not reported as not measured: $(cat "$work/out")"
+
+# The baseline is compared with the one of the base branch: a route entered by hand above it fails, and a malformed bundle is refused.
+wbranch
+jq -c --argjson v "$((b_blog + 100))" '.bundle["/blog"] = $v' "$repo/.claude/ratchet-baseline.json" >"$work/b.json" && cp "$work/b.json" "$repo/.claude/ratchet-baseline.json"
+git_ commit -q -a -m "chore: raise"
+web_build "/:20000" "/blog:30000"
+run && fail "a hand edit that raises a bundle entry passes: $(cat "$work/out")"
+grep -q "ratchet baseline worse than on main: bundle: /blog rises from $b_blog to $((b_blog + 100))" "$work/out" || fail "the raised entry not named: $(cat "$work/out")"
+wbranch
+bundle_json '{"/": 0}' >"$repo/.claude/ratchet-baseline.json"
+git_ commit -q -a -m "chore: malformed"
+run && fail "a bundle entry of 0 passes: $(cat "$work/out")"
+grep -q "bundle must be" "$work/out" || fail "the malformed bundle not named: $(cat "$work/out")"
+
+# `ratchet --init` freezes the bundle of the app router (the layouts are not routes), and of the pages router (without _app and _error).
+wbranch
+git_ rm -q -f .claude/ratchet-baseline.json
+web_build "/:20000" "/blog:30000"
+runr --init || fail "ratchet --init with a build fails: $(cat "$work/out")"
+jq -e --argjson r "$b_root" --argjson b "$b_blog" '.bundle == {"/": $r, "/blog": $b}' "$repo/.claude/ratchet-baseline.json" >/dev/null || fail "the bundle is not frozen: $(cat "$repo/.claude/ratchet-baseline.json")"
+rm -f "$repo/.claude/ratchet-baseline.json"
+chunk pi 7000
+jq -nc '{pages: {"/_app": ["static/chunks/main.js"], "/_error": ["static/chunks/main.js"], "/": ["static/chunks/pi.js"]}}' >"$nx/build-manifest.json"
+rm -f "$nx/app-build-manifest.json"
+runr --init || fail "ratchet --init with a pages router build fails: $(cat "$work/out")"
+jq -e --argjson r "$(($(gz "$work/chunks/main-2000.js") + $(gz "$work/chunks/pi-7000.js")))" '.bundle == {"/": $r}' "$repo/.claude/ratchet-baseline.json" >/dev/null || fail "the pages router bundle is not frozen: $(cat "$repo/.claude/ratchet-baseline.json")"
+
+# The keys are in the schema: a size with a unit validates, a word does not.
+wconfig "$(jq -c '.performance.bundle = {"command": "next-build", "tolerance": "5kB", "budgets": {"/": "120kB"}}' <<<"$web_config")"
+(cd "$repo" && "$cli" config validate) >"$work/out" 2>&1 || fail "the bundle keys do not validate: $(cat "$work/out")"
+wconfig "$(jq -c '.performance.bundle.tolerance = "big"' <<<"$web_config")"
+(cd "$repo" && "$cli" config validate) >"$work/out" 2>&1 && fail "a tolerance of \"big\" validates: $(cat "$work/out")"
+printf '%s\n' "$web_config" >"$repo/.claude/senior-mode.json"
 
 [ "$failures" -eq 0 ] && echo "perf: all cases pass"
 exit "$failures"

@@ -103,6 +103,61 @@ ratchet_a11y() {
   printf '%s\n' "$out"
 }
 
+# The jq function that reads a size (`5kB`, `120 kB`, `800`, `1.5kB`) as bytes: the tolerance and the budgets of the bundle.
+RATCHET_BYTES='def bytes: ascii_downcase | capture("^(?<n>[0-9.]+) ?(?<u>b|kb)?$") | (.n | tonumber) * (if .u == "kb" then 1000 else 1 end);'
+
+# Where the bundle sizes come from: `performance.bundle.command`, else the one of the preset for the framework (`next-build` for Next.js).
+# Nothing for a project that has neither.
+ratchet_bundle_command() { # root
+  local cmd fw
+  cmd=$(config_get performance.bundle.command 2>/dev/null) || cmd=""
+  if [ -z "$cmd" ]; then
+    fw=$(config_get framework 2>/dev/null) || fw=""
+    [ -z "$fw" ] || cmd=$(jq -r --arg f "$fw" '.frameworks[$f].performance.bundle.command // empty' \
+      "$(cd "$(dirname "$SELF")/.." && pwd)/presets/$(project_preset "$1")/preset.json")
+  fi
+  printf '%s\n' "$cmd"
+}
+
+# The JavaScript of each route of the tree $1 as JSON {"<route>": {"size": gzip bytes, "top": "<largest module>" or null}}.
+# `next-build` runs the build (`commands.build`) and reads the manifests of `.next`: the files of each page of the app router, or of
+# each page of the pages router with those of `_app`, gzipped at level 9 without a file name. Any other command prints a size-limit JSON report. Fails,
+# with the reason on stdout, when there is no route to read.
+# shellcheck disable=SC2016 # a jq program, not shell
+ratchet_bundle() {
+  local root=$1 cmd build out r f n m rows="" nl=$'\n'
+  local -A gz=() sum=()
+  cmd=$(ratchet_bundle_command "$root")
+  [ -n "$cmd" ] || { echo "no bundle command: set performance.bundle.command (next-build, or a command that prints a size-limit JSON report)"; return 1; }
+  if [ "$cmd" = next-build ]; then
+    build=$(config_get commands.build 2>/dev/null) || build="npx --no-install next build"
+    (cd "$root" && bash -c "$build" </dev/null) >/dev/null 2>&1 || { echo "the build failed: $build"; return 1; }
+    for m in app-build-manifest build-manifest; do
+      [ -f "$root/.next/$m.json" ] || continue
+      rows+=$(jq -r --arg m "$m" '
+        .pages as $p | $p | to_entries[]
+        | if $m == "app-build-manifest" then select(.key | endswith("/page")) | [(.key | sub("/page$"; "") | if . == "" then "/" else . end), .value[]]
+          else select(.key | startswith("/_") | not) | [.key] + ($p["/_app"] // []) + .value end
+        | .[0] as $r | .[1:][] | select(endswith(".js")) | [$r, .] | @tsv' "$root/.next/$m.json" 2>/dev/null)$nl
+    done
+    while IFS=$'\t' read -r r f; do
+      [ -f "$root/.next/$f" ] || continue
+      [ -n "${gz[$f]:-}" ] || gz[$f]=$(gzip -9 -n -c "$root/.next/$f" | wc -c)
+      sum[$r]=$((${sum[$r]:-0} + ${gz[$f]}))
+    done < <(printf '%s' "$rows" | sort -u)
+    for r in "${!sum[@]}"; do printf '%s\t%s\n' "$r" "${sum[$r]}"; done | jq -Rsc '
+      [split("\n")[] | select(. != "") | split("\t")] | map({key: .[0], value: {size: (.[1] | tonumber), top: null}}) | from_entries
+      | select(length > 0)' | grep . && return 0
+    echo "the build wrote no JavaScript per route in .next (app-build-manifest.json, build-manifest.json): set performance.bundle.command to a command that prints a size-limit JSON report"
+    return 1
+  fi
+  out=$(cd "$root" && bash -c "$cmd" </dev/null 2>/dev/null) || true
+  jq -ce 'if type != "array" or length == 0 then error("shape") else
+      map({key: .name, value: {size: (.size | if type == "number" then . else error("shape") end),
+        top: ((.modules // []) | max_by(.size) | if . then "\(.name) (\(.size) B)" else null end)}}) | from_entries end' <<<"$out" 2>/dev/null ||
+    { echo "the output of \`$cmd\` is not a size-limit JSON report ([{\"name\": \"<route>\", \"size\": <gzip bytes>}]): set performance.bundle.command"; return 1; }
+}
+
 # What is wrong with the baseline $1 (a JSON text), one problem per line.
 # shellcheck disable=SC2016 # a jq program, not shell
 ratchet_baseline_errors() {
@@ -114,6 +169,7 @@ ratchet_baseline_errors() {
       and ([.files[] | type == "number"] | all);
     def a11yok: type == "object" and (.total | type) == "number" and (.journeys | type) == "object"
       and ([.journeys[] | type == "object" and ([.[] | cnt] | all)] | all);
+    def bundleok: type == "object" and ([.[] | cnt] | all);
     if type != "object" or .version != 1 then "must be an object with \"version\": 1"
     elif (.lint != null and (.lint | lintok | not))
       then "lint must be {\"total\": n, \"files\": {\"<file>\": {\"<rule>\": n}}}, counts of at least 1"
@@ -121,21 +177,24 @@ ratchet_baseline_errors() {
       then "coverage must be {\"total\": percent, \"files\": {\"<file>\": percent}}"
     elif (.a11y != null and (.a11y | a11yok | not))
       then "a11y must be {\"total\": n, \"journeys\": {\"<journey>\": {\"<rule>\": n}}}, counts of at least 1"
+    elif (.bundle != null and (.bundle | bundleok | not))
+      then "bundle must be {\"<route>\": gzip bytes}, whole numbers of at least 1"
     else empty end' <<<"$1" 2>/dev/null || echo "is not valid JSON"
 }
 
 # What a hand edit of the baseline $1 does against the one of the base branch $2 (JSON), one problem per line: a
-# count that rises, a file or rule that enters, a coverage that falls. Nothing when it only improves.
+# count that rises, a file or rule that enters, a coverage that falls, a route that grows (a new route may enter). Nothing when it only improves.
 # shellcheck disable=SC2016 # a jq program, not shell
 ratchet_baseline_worse() {
   jq -rn --argjson n "$1" --argjson o "$2" '
     ($o.lint.files // {}) as $of | ($n.lint.files // {}) as $nf | ($o.coverage.files // {}) as $oc | ($n.coverage.files // {}) as $nc
-    | ($o.a11y.journeys // {}) as $oa | ($n.a11y.journeys // {}) as $na
+    | ($o.a11y.journeys // {}) as $oa | ($n.a11y.journeys // {}) as $na | ($o.bundle // {}) as $ob
     | (if (($n.lint.total // 0) > ($o.lint.total // 0)) then "lint.total rises from \($o.lint.total // 0) to \($n.lint.total)" else empty end),
       ($nf | to_entries[] | .key as $f
         | if ($of | has($f) | not) then "lint: \($f) enters the baseline"
           else .value | to_entries[] | select(.value > ($of[$f][.key] // 0))
             | "lint: \($f) \(.key) rises from \($of[$f][.key] // 0) to \(.value)" end),
+      (($n.bundle // {}) | to_entries[] | select($ob[.key] != null and .value > $ob[.key]) | "bundle: \(.key) rises from \($ob[.key]) to \(.value)"),
       (if (($n.a11y.total // 0) > ($o.a11y.total // 0)) then "a11y.total rises from \($o.a11y.total // 0) to \($n.a11y.total)" else empty end),
       ($na | to_entries[] | .key as $j
         | if ($oa | has($j) | not) then "a11y: \($j) enters the baseline"
@@ -169,7 +228,7 @@ ratchet_changed_lines() { # root merge-base
 # diff adds or changes, no more findings per rule than the baseline, and no less coverage; a touched file better
 # than its entry is `baseline stale` until `check --update-baseline`. Untouched files are never read.
 ratchet_check() {
-  local root base b mb baseline old errs worse findings="" lint_why cov="" cov_why patch bad="" stale="" key f rule line n a c
+  local root base b mb baseline old errs worse findings="" lint_why cov="" cov_why patch bad="" stale="" key f rule line n a c bun budgets
   local -A cnt=() allow=() touched=() added=() chg=() rep=() lines=()
   root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
   base=$root/$RATCHET_FILE
@@ -246,6 +305,25 @@ ratchet_check() {
       echo "warning: ratchet: coverage: not measured: $cov_why"
     fi
   fi
+  budgets=$(config_get performance.bundle.budgets 2>/dev/null) || budgets='{}'
+  if jq -e '.bundle != null' <<<"$baseline" >/dev/null || [ "$budgets" != '{}' ]; then
+    if bun=$(ratchet_bundle "$root"); then
+      while IFS=$'\t' read -r key f; do
+        case $key in fail) bad+="$f"$'\n' ;; stale) stale+="$f"$'\n' ;; esac
+      done < <(jq -rn --argjson m "$bun" --argjson b "$baseline" --argjson g "$budgets" --arg t "$(config_get performance.bundle.tolerance 2>/dev/null || echo 5kB)" "$RATCHET_BYTES"'
+        ($t | bytes) as $tol
+        | $m | to_entries[] | .key as $r | .value as $v
+        | ($g[$r] | if . == null then null else bytes end) as $bud
+        | (if $bud != null then $bud else $b.bundle[$r] end) as $ref
+        | if $ref == null then empty
+          elif $v.size > $ref + $tol then
+            "fail\tbundle \($r): \($v.size) B gzip, the \(if $bud != null then "budget" else "baseline" end) says \($ref) B (+\($v.size - $ref) B, more than the \($tol) B tolerance)\(if $v.top then "; largest module: \($v.top)" else "" end)"
+          elif $bud == null and $v.size < $ref then "stale\tbundle \($r): \($v.size) B, the baseline says \($ref) B"
+          else empty end')
+    else
+      echo "warning: ratchet: bundle: not measured: $bun"
+    fi
+  fi
   [ -z "$stale" ] || bad+="baseline stale: run senior-mode check --update-baseline"$'\n'"$(sed 's/^/  /' <<<"${stale%$'\n'}")"$'\n'
   [ -z "$bad" ] || { printf '%s' "$bad"; return 1; }
 }
@@ -254,7 +332,7 @@ ratchet_check() {
 # coverage entry to what is measured, from the tree. Refuses, writing nothing, when a file got worse or a finding is
 # not in the baseline.
 ratchet_update() {
-  local root base baseline findings cov="" a11y out bad
+  local root base baseline findings cov="" a11y out bad bun
   root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
   base=$root/$RATCHET_FILE
   baseline=$(cat "$base")
@@ -301,6 +379,13 @@ ratchet_update() {
       echo "ratchet: a11y: not measured: $a11y"
     fi
   fi
+  if jq -e '.bundle != null' <<<"$baseline" >/dev/null; then
+    if bun=$(ratchet_bundle "$root"); then
+      out=$(jq -c --argjson m "$bun" '.bundle as $o | .bundle = ($o + ($m | with_entries(.value = ([.value.size, ($o[.key] // .value.size)] | min))))' <<<"$out")
+    else
+      echo "ratchet: bundle: not measured: $bun"
+    fi
+  fi
   jq '.' <<<"$out" >"$base.tmp" && mv "$base.tmp" "$base"
   echo "ratchet baseline: rewritten ($(jq -r '.lint.total // 0' "$base") lint findings, coverage $(jq -r '.coverage.total // "not recorded"' "$base"))"
 }
@@ -309,7 +394,7 @@ ratchet_update() {
 # architecture rules. --init freezes the current lint findings and coverage as the baseline, once.
 # shellcheck disable=SC2016 # a jq program, not shell
 ratchet_cmd() {
-  local root base findings cov a11y lint_ok=false cov_ok=false a11y_ok=false init=false n
+  local root base findings cov a11y bun lint_ok=false cov_ok=false a11y_ok=false bundle_ok=false init=false n
   [ $# -eq 0 ] || { [ "$1" = --init ] && [ $# -eq 1 ]; } || usage
   [ $# -eq 0 ] || init=true
   root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
@@ -321,16 +406,20 @@ ratchet_cmd() {
   if findings=$(ratchet_lint "$root"); then lint_ok=true; fi
   if cov=$(ratchet_coverage "$root"); then cov_ok=true; fi
   if a11y=$(ratchet_a11y "$root"); then a11y_ok=true; fi
+  if [ "$init" = true ] || jq -e '.bundle != null' "$base" >/dev/null; then
+    if bun=$(ratchet_bundle "$root"); then bundle_ok=true; fi
+  fi
   if [ "$init" = true ]; then
     [ ! -e "$base" ] || die "$RATCHET_FILE exists: only check --update-baseline lowers it"
-    [ "$lint_ok" = true ] || [ "$cov_ok" = true ] || [ "$a11y_ok" = true ] || die "nothing to freeze: lint: not measured: $findings; coverage: not measured: $cov; a11y: not measured: $a11y"
-    jq -n --arg d "$(date -u +%F)" --arg f "$findings" --argjson l "$lint_ok" --argjson c "$([ "$cov_ok" = true ] && echo "$cov" || echo null)" --argjson a "$([ "$a11y_ok" = true ] && echo "$a11y" || echo null)" '
+    [ "$lint_ok" = true ] || [ "$cov_ok" = true ] || [ "$a11y_ok" = true ] || [ "$bundle_ok" = true ] || die "nothing to freeze: lint: not measured: $findings; coverage: not measured: $cov; a11y: not measured: $a11y; bundle: not measured: $bun"
+    jq -n --arg d "$(date -u +%F)" --arg f "$findings" --argjson l "$lint_ok" --argjson c "$([ "$cov_ok" = true ] && echo "$cov" || echo null)" --argjson a "$([ "$a11y_ok" = true ] && echo "$a11y" || echo null)" --argjson b "$([ "$bundle_ok" = true ] && echo "$bun" || echo null)" '
       { version: 1, createdAt: $d }
       + (if $l then ([$f | split("\n")[] | select(. != "") | split("\t")] | group_by(.[0]) as $g
           | {lint: {total: ($g | map(length) | add // 0),
               files: ($g | map({key: .[0][0], value: (group_by(.[1]) | map({key: .[0][1], value: length}) | from_entries)}) | from_entries)}}) else {} end)
       + (if $c != null then {coverage: $c} else {} end)
-      + (if $a != null then {a11y: {total: ([$a[][]] | add // 0), journeys: ($a | map_values(select(length > 0)))}} else {} end)' >"$base.tmp" && mv "$base.tmp" "$base"
+      + (if $a != null then {a11y: {total: ([$a[][]] | add // 0), journeys: ($a | map_values(select(length > 0)))}} else {} end)
+      + (if $b != null then {bundle: ($b | map_values(.size))} else {} end)' >"$base.tmp" && mv "$base.tmp" "$base"
     echo "ratchet baseline: $RATCHET_FILE written"
     return 0
   fi
@@ -346,6 +435,10 @@ ratchet_cmd() {
   if jq -e '.a11y != null' "$base" >/dev/null; then
     if [ "$a11y_ok" = true ]; then echo "a11y: $(jq '.a11y.total' "$base") serious violations in the baseline, $(jq '[.[][]] | add // 0' <<<"$a11y") measured"
     else echo "a11y: not measured: $a11y"; fi
+  fi
+  if jq -e '.bundle != null' "$base" >/dev/null; then
+    if [ "$bundle_ok" = true ]; then echo "bundle: $(jq '.bundle | length' "$base") routes in the baseline, $(jq 'length' <<<"$bun") measured"
+    else echo "bundle: not measured: $bun"; fi
   fi
   if [ -f "$root/.claude/architecture-baseline.json" ]; then
     n=$(jq '[.violations[] | (.count // 1)] | add // 0' "$root/.claude/architecture-baseline.json" 2>/dev/null) || n="?"

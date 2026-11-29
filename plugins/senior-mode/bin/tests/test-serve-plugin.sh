@@ -1,16 +1,12 @@
 #!/usr/bin/env bash
 # Tests for the plugin version of `senior-mode serve` (spec 373 section 6, #782 and #784): the snapshot of the plugin per
 # run and the switch to a newer installed version. The harness (stubs for gh, claude and the rest, the repository, config,
-# board, session, once) is the head of test-serve.sh, up to its first case; the plugin that serve runs is a copy of this one,
+# board, session, once) is lib/serve-fixture.sh; the plugin that serve runs is a copy of this one,
 # standing for the installed plugin.
 # shellcheck disable=SC2154,SC2016 # variables and helpers of the harness, stub bodies
 here=$(cd "$(dirname "$0")" && pwd)
-harness=$(sed '/^# A: Ready tickets/,$d' "$here/test-serve.sh")
-[[ $harness == *"once()"* ]] || {
-  echo "FAIL: the head of test-serve.sh has no harness"
-  exit 1
-}
-eval "$harness"
+# shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
+. "$here/lib/serve-fixture.sh"
 
 installed=$work/installed
 cp -a "$here/../.." "$installed"

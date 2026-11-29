@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The additive merge of the root files that parallel tickets all add to (#716, part 1 of #676): serve.sharedPaths lists
 # them, and each kind of file has a mechanical merge that fails when the change is not purely additive. Definitions only;
-# serve's conflict path calls them in part 2.
+# serve_additive (serve-merge.sh, #719) calls them on a conflicted pull request.
 
 # The root files of serve.sharedPaths, one per line (none when the key is not set).
 additive_shared_paths() {

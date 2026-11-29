@@ -1187,6 +1187,9 @@ role, base) is `<serve dir>/broker/<ticket>.ctx`. A verb runs only when it is li
 - `git push [-u] origin <branch>` of its branch: no force, no delete, no other ref, no tag.
 - `senior-mode publish <sha>` where the sha is the tip of its branch, `item set <ticket> Status ...`, `issue create` with
   `--severity` and `--kind`, `red-tests record <ticket>`.
+- A `reviewer` session also runs `senior-mode shots <its pull request>` (the `browser` agent's screenshots) and pushes the
+  `senior-mode/shots` branch, `git push -q origin <sha>:refs/heads/senior-mode/shots` (or `git push origin senior-mode/shots`):
+  no other pull request, no force, no delete, no other ref; a `ticket` or `security` session does neither.
 - A `reviewer` session posts the status `senior-mode/review` and `senior-mode/security`, a `security` session
   `senior-mode/security`, each on a commit, with exactly one `context`; a `ticket` session posts neither (the rule of the
   [session roles](#session-roles)).

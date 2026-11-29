@@ -5,6 +5,8 @@
 # <serve dir>/broker/<session>.ctx that the daemon writes when it starts the session. Definitions only.
 
 BROKER_DENY_EXIT=126
+# The orphan branch `senior-mode shots` pushes its screenshots to (SHOTS_BRANCH in shots.sh).
+BROKER_SHOTS_BRANCH=senior-mode/shots
 # gh groups that sandbox.verbs can never name, whatever the sub-command.
 BROKER_VERBS_NEVER='auth|repo|api|secret|variable|ssh-key|gpg-key|config|extension|alias|codespace'
 
@@ -206,12 +208,18 @@ broker_allow_gh() { # slug argv...
   esac
 }
 
-# git push of the session's branch, plain: `git push [-u] origin <branch>`.
+# git push of the session's branch, plain: `git push [-u] origin <branch>`. A reviewer may also push the screenshots branch
+# of `senior-mode shots` (#937), as that command does: `git push [-q] origin <sha>:refs/heads/senior-mode/shots`.
 broker_allow_git() {
   [ "${2:-}" = push ] || return 1
   shift 2
+  if [ "$BROKER_ROLE" = reviewer ] && [ "${1:-}" = -q ]; then
+    [ $# -eq 3 ] && [ "$2" = origin ] && [[ $3 =~ ^[0-9a-f]{7,40}:refs/heads/$BROKER_SHOTS_BRANCH$ ]]
+    return
+  fi
   case ${1:-} in -u | --set-upstream) shift ;; esac
-  [ $# -eq 2 ] && [ "$1" = origin ] && [ "$2" = "$BROKER_BRANCH" ]
+  [ $# -eq 2 ] && [ "$1" = origin ] || return 1
+  [ "$2" = "$BROKER_BRANCH" ] || { [ "$BROKER_ROLE" = reviewer ] && [ "$2" = "$BROKER_SHOTS_BRANCH" ]; }
 }
 
 # The tip of the session's branch begins with the sha $1 (7 to 40 hexadecimal characters).
@@ -237,6 +245,7 @@ broker_allow_cli() {
       flags=" $* "
       [[ $flags == *" --severity "* && $flags == *" --kind "* ]]
       ;;
+    shots) [ $# -eq 2 ] && [ "$BROKER_ROLE" = reviewer ] && broker_pr_ok "$2" ;;
     red-tests) [ $# -eq 3 ] && [ "$2" = record ] && [ "$3" = "$BROKER_TICKET" ] ;;
     *) return 1 ;;
   esac

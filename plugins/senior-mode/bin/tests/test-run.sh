@@ -555,6 +555,24 @@ done
 grep -qF 'unrelated answer' "$(run_dir)/39.prompt" && fail "C4: the prompt of #39 carries the decision of #77"
 rm -f "$repo/docs/decisions.md" "$FIX/parent-39"
 
+# C5 (#483): the prompt carries the digest of the bar for the ticket's Paths: the checks that read them with their tier and fix,
+# the architecture rules, the review sections, and the shared code map of CLAUDE.md; a check on other inputs is not there.
+config '{}'
+jq '.checks = [{name: "lint", run: "true", fix: "npm run lint -- --fix", inputs: ["src/**"]}, {name: "migrations", run: "true", inputs: ["db/**"]}]
+  | .architecture.rules = [{id: "ui-no-db", forbidImport: {from: "src/ui/**", to: "src/db/**"}, why: "the UI reads through the API"}]
+  | .review.sections = ["Design", "Security"]' "$repo/.claude/senior-mode.json" >"$work/c" && mv "$work/c" "$repo/.claude/senior-mode.json"
+printf '# app\n\n## Shared code\n\n- src/lib/http.ts: fetch with timeout and retries\n' >"$repo/CLAUDE.md"
+board 52 '[]'
+echo 'src/ui/**' >"$FIX/paths-52"
+session 52-sonnet delivered
+run || fail "C5: run failed: $(cat "$work/out")"
+for want in 'bar for src/ui/**:' 'lint (tier 2) fix: npm run lint -- --fix' '`ui-no-db`: the UI reads through the API' \
+  'review sections: Design, Security' 'src/lib/http.ts: fetch with timeout and retries'; do
+  grep -qF -- "$want" "$(run_dir)/52.prompt" || fail "C5: the prompt of #52 misses '$want'"
+done
+grep -qF 'migrations' "$(run_dir)/52.prompt" && fail "C5: the prompt of #52 lists a check on other inputs"
+rm -f "$repo/CLAUDE.md" "$FIX/paths-52"
+
 # D: merging on but no protection on the server, and a needs-human label: nothing merges. --max 1.
 config '{"merge": true}' '{"protection": "none"}'
 board 40 '[]' 41 '[]'

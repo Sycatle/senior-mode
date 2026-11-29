@@ -655,6 +655,12 @@ command, not a model, applies these bounds:
   runs the checks on the new head of the default branch and publishes `senior-mode/ci` there. On a failure it holds every
   launch (the `main-red` environment hold, kept while the status is red on that head and lifted by a fix that lands on it) and
   files a P0 ticket in Backlog that names the failing check. A head that already has a `senior-mode/ci` status is not checked.
+  When that head is the one merge `serve` just made and its parent passed, with `autonomy.revert` on (the default), `serve`
+  reverts it instead of leaving it to the P0 ticket: a `revert/<issue>-pr<n>` pull request (`git revert` of the commits of the
+  merge, its own check run first, `Reverts #n`, `Refs #<ticket>`, the failing check and the last 40 lines of its output, secret-scanned)
+  goes through the usual review and merge; the ticket is reopened in Backlog with `needs-human` and the output in a comment, and one
+  `revert` alert is sent. At most one revert is in flight, a revert that conflicts or fails its own check is not retried (the P0
+  ticket is filed), and while the head is red no pull request merges but a revert. `autonomy.revert: false` keeps the ticket and the pause only.
 - **Unknown environment failure:** a session that says `failed: environment: ...` with a cause `serve`
   has no pattern for (so no probe that could ever turn green) makes only its own ticket wait: the other
   Ready tickets keep launching. The same ticket is not launched again until something changed (the plugin

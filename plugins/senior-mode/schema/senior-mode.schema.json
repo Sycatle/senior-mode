@@ -542,6 +542,7 @@
         "fixRounds": { "type": "integer", "minimum": 0, "description": "Times serve resumes a ticket session on a mechanical gap of its pull request (a missing red-tests record, a ticket with no commit, an unimplemented red skeleton) before it is needs-human (default 2)." },
         "merge": { "type": "boolean", "description": "Whether a pull request that passes every bound is merged (default true; false stops at the reviewed pull request)." },
         "mergeProtected": { "type": "boolean", "description": "Whether a pull request that touches a protected zone is merged when its three statuses are success, the security pass included (default false: it waits for a person). `.claude/**`, `.github/workflows/**` and `.githooks/**` stay human-only." },
+        "revert": { "type": "boolean", "description": "Whether `serve` opens a revert pull request for the merge that turned the base branch red, when it passed on its parent (default true; false: only the issue and the pause of the merges)." },
         "train": { "type": "integer", "minimum": 1, "description": "Most pull requests `serve` builds into one merge train, checked once on its tip (default 3); 1 merges one at a time, with a check after each rebase." },
         "escalate": { "type": "boolean" },
         "sessionTimeout": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Minutes. A value a project sets applies to every Size; unset, autonomy.sessionTimeoutBySize decides (the default shown is the M one)." },

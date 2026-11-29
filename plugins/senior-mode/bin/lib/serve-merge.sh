@@ -26,9 +26,12 @@ serve_backmerge() {
 # published there as senior-mode/ci, as for a pull request. A failure holds every launch (the main-red hold, which the
 # probe of the next polls keeps while the status is red on the head) and files a P0 ticket that names the failing
 # check, a person's to take: no session starts on a red base branch. A head that already has a status is left alone.
+# When the head is the one merge serve just made and its parent passed, the merge is reverted instead (serve_revert), and
+# the ticket of that merge is a person's.
 serve_verify_main() {
-  local sha ci wt log="$SERVE_DIR/main-check.log" state desc base=${RUN_BASE#origin/} body title
+  local sha ci wt log="$SERVE_DIR/main-check.log" state desc base=${RUN_BASE#origin/} body title merges
   [ -e "$SERVE_DIR/main-verify" ] && [ "$SERVE_TERM" = false ] || return 0
+  merges=$(sort -u "$SERVE_DIR/main-verify" 2>/dev/null) || merges=""
   git_bound fetch -q origin 2>/dev/null || true
   sha=$(git rev-parse -q --verify "$RUN_BASE^{commit}") || return 0
   ci=$(serve_states "$sha" | jq -r '.["senior-mode/ci"] // empty') || return 0
@@ -53,6 +56,7 @@ serve_verify_main() {
   echo "serve: $RUN_BASE (${sha:0:7}) fails its checks after a merge: $desc" >&2
   serve_hold_set main-red "senior-mode/ci is failure on $RUN_BASE (${sha:0:7}): $desc"
   [ -n "$SERVE_HELD" ] || SERVE_HELD="held, environment problem (main-red): $desc"
+  ! serve_revert "$sha" "$merges" "$desc" "$log" || return 0
   title="fix($base): $base fails its checks after a merge"
   body=$(mktemp)
   printf '## Context\n\nAfter a merge, serve ran the checks on `%s` (`%s`) and they fail: %s.\n\nserve published `senior-mode/ci` failure on that commit and holds every launch until `%s` is green again. The log is `%s`.\n\n## Acceptance criteria\n\n- Given `%s` at `%s`, when the failing check is fixed or the merge that broke it is reverted, then `senior-mode check` passes on its head.\n' \
@@ -62,12 +66,154 @@ serve_verify_main() {
   rm -f "$body"
 }
 
+# The check on the commit $1, in a detached worktree of it ($2 names the worktree, its output goes to the file $3): prints
+# its state (success or failure), nothing when no worktree could be opened.
+serve_check_sha() {
+  local wt log=$3 state
+  wt=$(worktree_path "$RUN_ROOT" "$2")
+  git worktree remove --force "$wt" 2>/dev/null || true
+  git worktree add -q --detach "$wt" "$1" 2>/dev/null || return 0
+  serve_install "$wt" >"$log" 2>&1 || true
+  (cd "$wt" && "$SELF" check) >>"$log" 2>&1 || true
+  state=$(cd "$wt" && sed -n 1p "$(check_record "$1")" 2>/dev/null) || state=""
+  git worktree remove --force "$wt" 2>/dev/null || true
+  echo "${state:-failure}"
+}
+
+# The last 40 lines of the file $1, without the lines that look like a secret (the patterns of `check`'s secret scan).
+serve_revert_tail() {
+  local patterns
+  patterns=$(mktemp)
+  awk -F'\t' '!/^#/ && NF >= 3 { print $3 }' "$(dirname "$SELF")/../secret-patterns" >"$patterns" 2>/dev/null || true
+  tail -n 40 "$1" 2>/dev/null | grep -viEf "$patterns" || true
+  rm -f "$patterns"
+}
+
+# A merge that turned the base branch red is reverted (spec 328 section 8.1, #312): $1 the red head, $2 the merges serve made
+# since its last check (`<pull request> <ticket>` lines), $3 and $4 the failing check's description and log. It acts when
+# autonomy.revert is on, there is one merge, its last commit is the head, it is not a revert itself, no revert pull request is
+# open, and the check passes on its parent (the status of the parent, else a check of it). The revert goes through the gates
+# as any pull request: an issue In review of its own (revert/<issue>-pr<n>, `Closes` it), its head checked and published
+# here, the review and the merge by the pull request pass. The ticket is reopened: open, Backlog, needs-human, the failing
+# output in a comment, one `revert` alert. A revert that conflicts or fails its own check is not opened or retried.
+# Returns 0 when the pull request is opened, 1 when nothing was reverted (the issue of the red base branch follows).
+serve_revert() {
+  local sha=$1 merges=$2 desc=$3 log=$4 pr t pull tip n parent pstate rstate subject title out issue branch wt body m first=true failed=false
+  local base=${RUN_BASE#origin/} rlog="$SERVE_DIR/revert-check.log" newpr
+  local -a ident=() picks=() ticks=()
+  [ "$(config_get autonomy.revert)" = true ] && [ -n "$merges" ] && [[ $merges != *$'\n'* ]] || return 1
+  read -r pr t <<<"$merges"
+  [[ $pr =~ ^[0-9]+$ ]] && [[ $t =~ ^[0-9]+$ ]] || return 1
+  if jq -e 'any(.[]; .head.ref | startswith("revert/"))' <<<"${SERVE_PRS:-[]}" >/dev/null 2>&1; then
+    echo "serve: a revert pull request is open; $RUN_BASE is not reverted again" >&2
+    return 1
+  fi
+  pull=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr") || return 1
+  [[ $(jq -r '.head.ref // ""' <<<"$pull") != revert/* ]] || return 1
+  tip=$(jq -r '.merge_commit_sha // empty' <<<"$pull")
+  [ -n "$tip" ] && [ "$(git rev-parse -q --verify "$tip^{commit}")" = "$sha" ] || return 1
+  if [ "$(git rev-list --parents -n 1 "$tip" | wc -w)" -gt 2 ]; then
+    n=merge
+    parent=$(git rev-parse -q --verify "$tip^1") || return 1
+  else
+    n=1
+    [ "$(workflow_merge_flag "$RUN_ROOT")" = --squash ] || n=$(jq -r '.commits // 1' <<<"$pull")
+    [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    parent=$(git rev-parse -q --verify "$tip~$n") || return 1
+  fi
+  pstate=$(serve_states "$parent" 2>/dev/null | jq -r '.["senior-mode/ci"] // empty') || return 1
+  [ -n "$pstate" ] || pstate=$(serve_check_sha "$parent" "verify-parent" "$rlog")
+  if [ "$pstate" != success ]; then
+    echo "serve: $RUN_BASE was red before pull request #$pr (${parent:0:7} is $pstate): not reverted" >&2
+    return 1
+  fi
+  subject=$(jq -r '.title // empty' <<<"$pull")
+  title="revert: ${subject:-pull request #$pr} (#$pr)"
+  body=$(mktemp)
+  printf '## Context\n\nPull request #%s (ticket #%s) merged into `%s`, and the check of `%s` (`%s`) fails after it: %s. It passed on the parent (`%s`).\n\n## Acceptance criteria\n\n- Given `%s` at `%s`, when this revert is merged, then `senior-mode check` passes on its head.\n' \
+    "$pr" "$t" "$base" "$base" "${sha:0:7}" "${desc:-no description}" "${parent:0:7}" "$base" "${sha:0:7}" >"$body"
+  out=$("$SELF" issue create --title "$title" --body-file "$body" --size S --priority "P0 now" --type bug --paths '**' --status "In review" </dev/null) || out=""
+  rm -f "$body"
+  issue=$(sed -n 's/^#\([0-9][0-9]*\) .*(created)$/\1/p' <<<"$out" | head -n 1)
+  if [ -z "$issue" ]; then
+    echo "serve: the issue of the revert of pull request #$pr was not filed" >&2
+    return 1
+  fi
+  branch="revert/$issue-pr$pr"
+  wt=$(worktree_path "$RUN_ROOT" "revert-$issue")
+  [ -n "$(git config user.name)" ] || ident=(-c user.name=senior-mode -c user.email=senior-mode@users.noreply.github.com)
+  git worktree remove --force "$wt" 2>/dev/null || true
+  git branch -D -q "$branch" 2>/dev/null || true
+  if ! git worktree add -q --no-track -b "$branch" "$wt" "$sha" 2>/dev/null; then
+    serve_revert_drop "$issue" "$wt" "$branch" "its worktree could not be opened"
+    return 1
+  fi
+  if [ "$n" = merge ]; then
+    git -C "$wt" revert --no-commit -m 1 "$tip" >/dev/null 2>&1 || failed=true
+  else
+    # Newest first: the commits of the pull request, reverted in reverse order.
+    mapfile -t picks < <(git rev-list "$parent..$tip")
+    git -C "$wt" revert --no-commit "${picks[@]}" >/dev/null 2>&1 || failed=true
+  fi
+  if [ "$failed" = true ] || ! git -C "$wt" "${ident[@]}" -c core.hooksPath=/dev/null commit -q -m "$title" -m "Reverts #$pr." -m "Refs #$t" -m "Closes #$issue" >/dev/null 2>&1; then
+    serve_revert_drop "$issue" "$wt" "$branch" "reverting pull request #$pr conflicts or changes nothing"
+    return 1
+  fi
+  serve_install "$wt" >"$rlog" 2>&1 || true
+  (cd "$wt" && "$SELF" check) >>"$rlog" 2>&1 || true
+  rstate=$(cd "$wt" && sed -n 1p "$(check_record "$(git rev-parse HEAD)")" 2>/dev/null) || rstate=""
+  if [ "$rstate" != success ]; then
+    serve_revert_drop "$issue" "$wt" "$branch" "the revert fails its own check (log $rlog)"
+    return 1
+  fi
+  if ! git_bound -C "$wt" push -q origin "$branch" 2>/dev/null; then
+    serve_revert_drop "$issue" "$wt" "$branch" "its branch could not be pushed"
+    return 1
+  fi
+  (cd "$wt" && "$SELF" publish) >>"$rlog" 2>&1 || echo "serve: the check of $branch could not be published (log $rlog)" >&2
+  out=$(printf 'Reverts #%s.\n\nRefs #%s\n\nCloses #%s\n\nAfter its merge, `check` fails on `%s` (`%s`): %s\n\nThe last lines of the output:\n\n```\n%s\n```\n' \
+    "$pr" "$t" "$issue" "$base" "${sha:0:7}" "${desc:-no description}" "$(serve_revert_tail "$log")")
+  newpr=$(gh_retry api "repos/$RUN_SLUG/pulls" -X POST -f title="$title" -f head="$branch" -f base="$base" -f body="$out" --jq '.number // empty') || newpr=""
+  git worktree remove --force "$wt" 2>/dev/null || true
+  if [ -z "$newpr" ]; then
+    serve_revert_drop "$issue" "" "$branch" "its pull request could not be opened"
+    return 1
+  fi
+  echo "serve: pull request #$pr turned $RUN_BASE red; pull request #$newpr reverts it (ticket #$t reopened, needs-human)"
+  for m in $(serve_batch "$t"); do ticks+=("$m"); done
+  for m in "${ticks[@]}"; do
+    gh_retry api "repos/$RUN_SLUG/issues/$m" -X PATCH -f state=open >/dev/null || echo "#$m: could not reopen it" >&2
+    (item_set "$m" Status Backlog) >/dev/null || echo "#$m: could not set the Status Backlog" >&2
+    gh_bound api "repos/$RUN_SLUG/issues/$m/comments" -f body="Reverted: pull request #$pr turned \`$base\` red, \`$desc\`. Pull request #$newpr reverts it. The last lines of the output:
+
+\`\`\`
+$(serve_revert_tail "$log")
+\`\`\`" >/dev/null || echo "#$m: could not comment on it" >&2
+    if [ "$first" = true ]; then
+      first=false
+      notify revert "$m" "pull request #$pr (ticket #$m) turned $base red ($desc); pull request #$newpr reverts it"
+    else
+      gh_retry api "repos/$RUN_SLUG/issues/$m/labels" -f 'labels[]=needs-human' >/dev/null || echo "#$m: could not label it needs-human" >&2
+    fi
+  done
+  return 0
+}
+
+# A revert that cannot be opened ($4 says why): its issue $1 is closed, its worktree $2 and branch $3 dropped.
+serve_revert_drop() {
+  echo "serve: the revert of the merge that turned $RUN_BASE red is not opened: $4" >&2
+  gh_bound api "repos/$RUN_SLUG/issues/$1/comments" -f body="senior-mode serve: no revert pull request: $4." >/dev/null || true
+  gh_retry api "repos/$RUN_SLUG/issues/$1" -X PATCH -f state=closed >/dev/null || echo "serve: could not close the revert issue #$1" >&2
+  [ -z "$2" ] || git worktree remove --force "$2" 2>/dev/null || true
+  git branch -D -q "$3" 2>/dev/null || true
+}
+
 # A merged pull request: counted, its ticket Done, and the breaker's trips start again at 0. The head of the base branch
 # is checked at the next poll (serve_verify_main).
 serve_done() {
   local t=$1 pr=$2 m note
   note=$(run_protected_note "$pr")
-  : | state_write "$SERVE_DIR/main-verify"
+  echo "$pr $t" | state_append "$SERVE_DIR/main-verify"
   rm -f "$SERVE_DIR/queued-$pr" "$SERVE_DIR/rounds-$t" "$SERVE_DIR/breaker" "$SERVE_DIR/$t.wrong-test" "$SERVE_DIR/$t.retest"
   serve_close_candidates "$t" "$pr"
   serve_backmerge "$t" "$pr"
@@ -611,10 +757,16 @@ serve_train_check() {
   echo "serve: train $(jq -r .id <<<"$train"): $(jq '.entries | length' <<<"$train") pull request(s) stacked on $RUN_BASE, the tip ${tip:0:7} passes its check$([ "$cached" = false ] || echo ' (tree already checked)')"
 }
 
-# The review of an approved pull request $2 (ticket $1, head $3, branch $4): merged by the integrator pass. Returns
+# The review of an approved pull request $2 (ticket $1, head $3, branch $4): merged by the integrator pass, unless the base
+# branch is red (a revert pull request apart). Returns
 # 0 when it acted (merged, queued, rebased, a conflict session started), so that a poll merges at most one.
 serve_merge() {
   local t=$1 pr=$2 ref=$4 pull sha reason state rc=0
+  # A red base branch pauses the merges, a revert's apart (#312): the fix has to land.
+  if [[ $ref != revert/* ]] && ! serve_probe_main >/dev/null; then
+    serve_note "w$pr" "#$t ${RUN_TITLE[$t]:-}: pull request #$pr, $RUN_BASE is red: merges wait until it is green or a revert lands"
+    return 1
+  fi
   pull=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr") || return 1
   sha=$(jq -r '.head.sha' <<<"$pull")
   reason=$(run_blocker "$pr" "$sha" "$pull")

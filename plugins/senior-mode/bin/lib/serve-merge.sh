@@ -208,12 +208,13 @@ serve_revert_drop() {
   git branch -D -q "$3" 2>/dev/null || true
 }
 
-# A merged pull request: counted, its ticket Done, and the breaker's trips start again at 0. The head of the base branch
+# A merged pull request: counted, its time kept (last-merge, for the heartbeat), its ticket Done, and the breaker's trips start again at 0. The head of the base branch
 # is checked at the next poll (serve_verify_main).
 serve_done() {
   local t=$1 pr=$2 m note
   note=$(run_protected_note "$pr")
   echo "$pr $t" | state_append "$SERVE_DIR/main-verify"
+  state_put "$SERVE_DIR/last-merge" "$(serve_now)"
   rm -f "$SERVE_DIR/queued-$pr" "$SERVE_DIR/rounds-$t" "$SERVE_DIR/breaker" "$SERVE_DIR/$t.wrong-test" "$SERVE_DIR/$t.retest"
   serve_close_candidates "$t" "$pr"
   serve_backmerge "$t" "$pr"

@@ -639,7 +639,15 @@
         "webhook": { "type": "string", "pattern": "^(https?://.+)?$" },
         "digest": { "type": "boolean" },
         "digestAt": { "type": "string", "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9])?$", "description": "Local time (HH:MM) after which serve sends the daily digest to the notify webhook; off when empty." },
-        "batchMinutes": { "type": "integer", "minimum": 0 }
+        "batchMinutes": { "type": "integer", "minimum": 0 },
+        "heartbeat": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": { "type": "string", "pattern": "^(https?://.+)?$", "description": "URL that serve pings every interval seconds (dead-man's switch: ntfy, healthchecks.io, a webhook); off when empty." },
+            "interval": { "type": "integer", "minimum": 1, "description": "Seconds between two pings, checked at the end of a completed poll." }
+          }
+        }
       }
     },
     "decision": {

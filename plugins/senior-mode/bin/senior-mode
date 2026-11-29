@@ -145,6 +145,8 @@ done
 . "$LIB/serve-duties.sh"
 # shellcheck source=lib/serve-config.sh
 . "$LIB/serve-config.sh"
+# shellcheck source=lib/serve-heartbeat.sh
+. "$LIB/serve-heartbeat.sh"
 # shellcheck source=lib/serve-plugin.sh
 . "$LIB/serve-plugin.sh"
 # shellcheck source=lib/demo.sh

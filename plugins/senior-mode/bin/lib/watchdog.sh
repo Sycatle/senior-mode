@@ -3,6 +3,9 @@
 # processes a session left behind and the git locks of a dead process are removed. Definitions only.
 # The minutes of autonomy.startupMinutes, autonomy.stallMinutes and autonomy.sessionTimeout are SENIOR_MODE_TIMEOUT_UNIT
 # seconds long (60; the tests set 1). Time is the shell's own clock (SECONDS): the timers of a restarted serve start again.
+# A session is also stopped as stuck (#360): the same error three times in its tool results, or more tokens than stuck.tokens
+# gives its ticket's Size. Both are read from the transcript claude writes while it works (wd_transcript), not from the
+# session's output, which `--output-format json` prints only at the end.
 
 # The cumulative CPU time, in seconds, of the processes of the group $1 and the pids of those that are not a wrapper
 # (the shell of the script, claude, slot and flock): `<cpu> <pid>...`, a child that came or went changes it.
@@ -77,27 +80,161 @@ wd_watch() {
   elif [ $((now - last)) -ge $((SERVE_STALL * unit)) ]; then
     why="hung: nothing moved for $SERVE_STALL minute$([ "$SERVE_STALL" -eq 1 ] || echo s) (autonomy.stallMinutes); quiet: ${quiet:-none}"
   fi
+  [ -n "$why" ] || { wd_stuck "$n" "$now" && why=$WD_WHY; }
   [ -n "$why" ] || return 1
   wd_react "$n" "$why"
+}
+
+# The transcript of the session $1: claude writes it as it goes, to <config dir>/projects/<cwd>/<session id>.jsonl, the id being
+# the --session-id run_launch gave it (<n>.sid). Fails when there is none (another agent, no id, nothing written yet).
+wd_transcript() {
+  local sid f
+  sid=$(cat "$RUN_DIR/$1.sid" 2>/dev/null) || return 1
+  [[ $sid =~ ^[0-9a-f-]{36}$ ]] || return 1
+  for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"$sid.jsonl"; do
+    if [ -f "$f" ]; then
+      echo "$f"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# What the transcript says, as one JSON object. The tokens are every kind, once per message (the stream writes a message again
+# at each of its blocks), as retro counts them. An error is a tool result in error, normalized: lowercase, no colors, hashes
+# and numbers replaced, spaces squeezed, the first 200 characters. A line being written is not read.
+# shellcheck disable=SC2016 # a jq program, not shell
+WD_TRANSCRIPT_JQ='
+  def text: if type == "array" then map(.text? // "") | join(" ") elif type == "string" then . else "" end;
+  def norm: ascii_downcase | gsub("\u001b\\[[0-9;]*[a-z]"; "") | gsub("\\b[0-9a-f]{8,}\\b"; "H") | gsub("[0-9]+"; "N")
+    | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200];
+  [inputs | fromjson? | select(type == "object")] as $l
+  | ([$l[] | select(.type == "assistant") | .message | select(type == "object" and .id != null and .usage != null)]
+      | group_by(.id) | map(.[-1].usage | (.input_tokens // 0) + (.output_tokens // 0) + (.cache_read_input_tokens // 0)
+          + (.cache_creation_input_tokens // 0)) | add // 0) as $tokens
+  | [$l[] | select(.type == "assistant") | .message.content? | arrays | .[] | select(.type == "tool_use")
+      | {name, what: ((.input // {}) | (.command // .file_path // .path // .pattern // .url // "") | tostring | gsub("\\s+"; " ") | .[0:100])}] as $tools
+  | [$l[] | select(.type == "user") | .message.content? | arrays | .[] | select(.type == "tool_result" and .is_error == true)
+      | (.content | text) as $t | {key: ($t | norm), text: ($t | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:200])}] as $errors
+  | ($errors | group_by(.key) | map({count: length, text: .[-1].text}) | max_by(.count)) as $top
+  | {tokens: $tokens, calls: ($tools | length), tools: $tools[-8:],
+     counts: ($tools | group_by(.name) | map("\(.[0].name) \(length)") | join(", ")),
+     top: $top,
+     last: ($errors | to_entries | group_by(.value.key) | map({i: .[-1].key, text: .[-1].value.text, count: length})
+            | sort_by(.i) | .[-3:] | map({text, count}))}'
+
+wd_summary() {
+  jq -nRc "$WD_TRANSCRIPT_JQ" "$1" 2>/dev/null
+}
+
+# Is the session $1 stuck (#360)? Looked at when its transcript has grown, at most every 5 seconds. Sets WD_WHY and returns 0
+# when the same error came three times in its tool results, or when its tokens went over stuck.tokens for its ticket's Size.
+wd_stuck() {
+  local n=$1 now=$2 f size sum limit tokens count text
+  WD_WHY=""
+  [ $((now - ${WD_TAT[$n]:--99})) -ge 5 ] || return 1
+  f=$(wd_transcript "$n") || return 1
+  size=$(stat -c %s "$f" 2>/dev/null) || return 1
+  [ "${WD_TSIZE[$n]:-}" != "$size" ] || return 1
+  WD_TSIZE[$n]=$size
+  WD_TAT[$n]=$now
+  sum=$(wd_summary "$f") || return 1
+  count=$(jq -r '.top.count // 0' <<<"$sum")
+  if [ "$count" -ge 3 ]; then
+    text=$(jq -r '.top.text | gsub("[`\n]"; "") | .[0:100]' <<<"$sum")
+    WD_WHY="stuck: the same error $count times in its tool results ($text)"
+    return 0
+  fi
+  tokens=$(jq -r '.tokens' <<<"$sum")
+  limit=${SERVE_STUCK[${SERVE_SIZE[$n]:-M}]:-${SERVE_STUCK[M]:-}}
+  if [ -n "$limit" ] && [ "$tokens" -gt "$limit" ]; then
+    WD_WHY="stuck: $tokens tokens, above stuck.tokens for Size ${SERVE_SIZE[$n]:-M} ($limit)"
+    return 0
+  fi
+  return 1
+}
+
+# What the session $1 did before it was stopped for $2 ($3: First or Second), as Markdown for the ticket's comment, built from its transcript (and the
+# end of its log), with no model call: what it tried, its last errors, and a hypothesis from the way it was stopped.
+# shellcheck disable=SC2016 # Markdown and jq programs, not shell
+wd_diagnosis() {
+  local n=$1 why=$2 f sum="" kind=time text="" log lines
+  if f=$(wd_transcript "$n"); then sum=$(wd_summary "$f") || sum=""; fi
+  case $why in
+    "stuck: the same error"*) kind=error ;;
+    "stuck: "*) kind=tokens ;;
+  esac
+  printf '**%s session stopped: %s**\n\n' "${3:-Last}" "$why"
+  if [ -n "$sum" ]; then
+    printf -- '- What was tried: %s tool calls (%s)' "$(jq -r '.calls' <<<"$sum")" "$(jq -r '.counts | if . == "" then "none" else . end' <<<"$sum")"
+    lines=$(jq -r '.tools[] | "  - `\(.name)`: `\(.what | gsub("`"; "'"'"'"))`"' <<<"$sum")
+    [ -z "$lines" ] || printf ', the last ones:\n%s' "$lines"
+    printf '\n- The last errors:'
+    lines=$(jq -r '.last[] | "  - `\(.text | gsub("`"; "'"'"'"))` (seen \(.count) time\(if .count > 1 then "s" else "" end) in the session)"' <<<"$sum")
+    if [ -n "$lines" ]; then printf '\n%s' "$lines"; else printf ' none in its tool results'; fi
+    printf '\n'
+    text=$(jq -r '.top.text // ""' <<<"$sum")
+  else
+    printf -- '- What was tried: no transcript of the session was found, so its tool calls are not known.\n'
+  fi
+  log=$RUN_DIR/$n-${RUN_MODEL[$n]:-sonnet}.log
+  [ ! -s "$log" ] || printf -- '- The end of its log: `%s`\n' "$(tail -n 3 "$log" | tr '\n`' '  ' | cut -c1-300)"
+  printf -- '- Hypothesis: %s\n' "$(wd_hypothesis "$kind" "$text" "$n")"
+}
+
+# A guess at why, from the kind of stop and the words of the most repeated error. Plain patterns, no model.
+wd_hypothesis() {
+  local kind=$1 text=${2,,} n=$3
+  case $kind in
+    tokens)
+      echo "the ticket is probably larger than its Size (${SERVE_SIZE[$n]:-M}): the session spent its whole budget without delivering. Split the ticket, or raise stuck.tokens."
+      ;;
+    error)
+      case $text in
+        *"permission denied"* | *eacces* | *"not permitted"* | *denied* | *forbidden*)
+          echo "a permission the session does not have (a guard, a protected path or a file mode): its own commands cannot lift it, so it kept retrying."
+          ;;
+        *"command not found"* | *"no such file"* | *enoent* | *"cannot find module"* | *"not found"*)
+          echo "a tool, a file or a dependency is missing from the worktree, and the session kept calling it as if it were there."
+          ;;
+        *"timed out"* | *timeout* | *econn* | *"could not resolve"* | *network* | *unreachable*)
+          echo "a service or the network does not answer, and retrying does not change that."
+          ;;
+        *fail* | *assert* | *expected*)
+          echo "a check or a test that the changes of the session do not make pass, and its fixes do not address the cause."
+          ;;
+        *)
+          echo "the session repeats an action whose failure it does not understand; the cause is probably outside what it can see or change."
+          ;;
+      esac
+      ;;
+    *)
+      echo "nothing moved, or the session outlived its time: a command waiting for input, a service that never answers, or a ticket too large for its Size (${SERVE_SIZE[$n]:-M})."
+      ;;
+  esac
 }
 
 # The session $1 is stopped, its group first with TERM, then with KILL (run_kill). The first stop of a ticket's session
 # is an interruption, not a failure: the ticket goes back to Ready and its session resumes, with a fresh timer, from its
 # worktree and its pull request (serve_transient; `<n>.resumed` counts the stops). The second stop is the ticket's:
-# needs-human with the log, counted for the breaker.
+# needs-human with the log and a diagnosis (#360: what the sessions tried, their last errors, a hypothesis), counted for the breaker.
 wd_react() {
-  local n=$1 why=$2 count
+  local n=$1 why=$2 count diagnosis first=""
   echo "#$n: the session is stopped, $why" >&2
   run_kill "$n" "#$n"
-  unset "WD_START[$n]"
+  unset "WD_START[$n]" "WD_TSIZE[$n]" "WD_TAT[$n]"
   count=$(state_update state_counter_add "$SERVE_DIR/$n.resumed") || count=2
   if [ "$count" -le 1 ]; then
     printf '\nThe previous session of this ticket was stopped (%s). Its work is in this worktree and on its branch: continue from there, and from the pull request if one exists, do not start over.\n' \
       "$why" | state_append "$RUN_DIR/$n.prompt"
+    wd_diagnosis "$n" "$why" First | state_append "$SERVE_DIR/$n.diagnosis"
     serve_transient "$n" interrupted "$why"
   else
+    [ ! -s "$SERVE_DIR/$n.diagnosis" ] || first="$(cat "$SERVE_DIR/$n.diagnosis")"$'\n\n'
+    diagnosis="$first$(wd_diagnosis "$n" "$why" Second)"
+    rm -f "$SERVE_DIR/$n.diagnosis"
     run_halt "$n" "$why" "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" \
-      "An autonomous senior-mode serve stopped this ticket's session a second time" "The session log is"
+      "An autonomous senior-mode serve stopped this ticket's session a second time" "The session log is" "$diagnosis"
   fi
   return 0
 }

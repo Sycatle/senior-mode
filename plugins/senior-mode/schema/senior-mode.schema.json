@@ -549,6 +549,23 @@
         "userSettings": { "type": "boolean", "description": "Whether run and serve sessions load the owner's user-level Claude Code configuration." }
       }
     },
+    "stuck": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "When serve's watchdog stops a session as stuck: the same error three times is fixed, the tokens are set here.",
+      "properties": {
+        "tokens": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Tokens of every kind (input, output, cache) a ticket session may use, by the Size of its ticket, before the watchdog stops it as stuck: S 5000000, M 10000000, L 20000000.",
+          "properties": {
+            "S": { "type": "integer", "minimum": 1 },
+            "M": { "type": "integer", "minimum": 1 },
+            "L": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
     "serve": {
       "type": "object",
       "additionalProperties": false,

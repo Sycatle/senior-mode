@@ -895,12 +895,23 @@ answers is hung the same way.
   timeout, so a model waiting for a slow answer is not stopped.
 - `autonomy.sessionTimeoutBySize` (S 45, M 120, L 240; `autonomy.sessionTimeout` replaces it for every Size when a project
   sets it): the absolute bound, even for a session that is still active.
+- The same error three times (#360): the tool results of the session, read from the transcript `claude` writes while it works
+  (`serve` gives each session an id with `--session-id`, kept in `<n>.sid`), hold three errors that are the same once
+  normalized (lowercase, numbers and hashes replaced, spaces squeezed, the first 200 characters).
+- `stuck.tokens` (S 5 million, M 10 million, L 20 million): the tokens of every kind, once per message of the transcript, above the
+  figure of the ticket's Size. The defaults are generous (the sessions of this project's usage ledger used 0.1 to 2.5 million):
+  recalibrate them from the token figures per Size of `senior-mode retro`. There is no `stuck.minutes`: the time rule is
+  `autonomy.stallMinutes`.
 
 The log says which signals were quiet. The session's process group gets `TERM`, then `KILL` after 2 seconds. The
 **first** stop of a ticket's session (`<n>.resumed`) is an interruption, not a failure: the ticket goes back to Ready and
 the session resumes on the same model after the transient backoff, with a fresh timer, told to continue from its worktree
 and its pull request; nothing is counted. The **second** is the ticket's: `needs-human` with the log path, counted for
-the circuit breaker. The timers belong to the running `serve`; one that starts again takes over a live session with a
+the circuit breaker, and a diagnosis in the comment, built from the transcript and the log with no model call: what the
+sessions tried (the number of tool calls by tool, the last ones), their last errors with how many times each was seen, and
+a hypothesis from the way they were stopped (a missing permission, tool or dependency, an unreachable service, a failing
+check, a ticket larger than its Size). Without a transcript (another `agent.command` than `claude`) the diagnosis says so and
+gives the end of the log. The timers belong to the running `serve`; one that starts again takes over a live session with a
 fresh timer.
 
 Every poll also removes what a session left behind: the processes of its group once it has ended (only when every one of

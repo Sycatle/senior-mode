@@ -931,6 +931,23 @@ human, and no change at the polls after that. The sweep adds a `kill -9` at ever
 `before-merge`, `after-merge`, `after-done`, `during-state-write`, `during-clean`). A fault point that is in the code and
 not in the sweep fails the suite. Without `SENIOR_MODE_TEST=1` a fault point does nothing.
 
+### The merge train
+
+With `autonomy.merge` on and `autonomy.train` above 1 (default 3), `serve` does not rebase and recheck each approved pull request
+alone ([spec 327 §4](../specs/327-parallelism-and-scale.md#4-the-local-merge-queue), [ADR 0023](../adr/0023-parallel-daemon-at-scale.md)).
+A pull request is queueable when it passes the same bounds as a merge (the three statuses, no `needs-human`, not a draft, no protected
+zone; a branch only behind its base counts) and its base is the base branch. With no train in flight, a poll takes up to
+`autonomy.train` of them in `pick` order and, in a detached worktree of the head of the base branch, stacks them with `git rebase
+--onto`: entry 1 on the base, entry 2 on entry 1, and so on. An entry that conflicts leaves the train and starts the integrator
+(`<branch>-r2`); the others stay. The train is in `.git/senior-mode/serve/train` (`id`, `base`, the `entries` with pull request,
+head, speculative commit and tree, the `phase` `building`, `checking` or `merging`, the `check` result).
+
+`check` runs once, on the tip, in a worktree of its own under a slot (it waits for the next poll when all `autonomy.parallel`
+slots are taken). Its result is kept by tree (`train-check-<tree>`): a train rebuilt because the base branch moved or an entry
+changed, whose tip has the same tree, runs no check. A green tip moves the train to `merging`; a red one drops it (the pull requests
+go on one at a time as with `autonomy.train: 1`). A red base branch (`senior-mode/ci` failure on its head) forms no train: it is the
+`main-red` hold, with its one alert. With `autonomy.train: 1` or `autonomy.merge: false` no train file is written.
+
 ### Session slots
 
 Parallel sessions must not collide on a port, a database or a cache. `run` starts every ticket session

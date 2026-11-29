@@ -340,11 +340,12 @@ boardx() {
   jq -nc --argjson i "$items" '{data: {node: {items: {pageInfo: {hasNextPage: false}, nodes: $i}}}}' >"$FIX/board.json"
 }
 prs_reset() { rm -rf "$FIX/open.d" "$FIX/open-prs.json" "$FIX"/pull-*.json "$FIX"/state-* "$FIX"/status-* "$FIX"/closed-* "$FIX/allow-auto" "$FIX/auto-queues" "$FIX/no-auto" "$FIX/merge-fails" "$FIX/update-conflict"; }
-# pr <number> <branch> <sha> <mergeable_state> [<label>]: an open pull request.
+# pr <number> <branch> <sha> <mergeable_state> [<label>]: an open pull request (PRBODY: its body, PRBASE: its base branch).
 pr() {
   mkdir -p "$FIX/open.d"
   jq -nc --argjson p "$1" --arg b "$2" --arg s "$3" --arg m "$4" --arg l "${5:-}" '{number: $p, draft: false, author_association: "OWNER", head: {ref: $b, sha: $s},
-    mergeable_state: $m, labels: (if $l == "" then [] else [{name: $l}] end), body: ($ENV.PRBODY // "")}' >"$FIX/open.d/$1.json"
+    mergeable_state: $m, labels: (if $l == "" then [] else [{name: $l}] end), body: ($ENV.PRBODY // "")}
+    + (if $ENV.PRBASE then {base: {ref: $ENV.PRBASE}} else {} end)' >"$FIX/open.d/$1.json"
   cp "$FIX/open.d/$1.json" "$FIX/pull-$1.json"
   jq -s '.' "$FIX"/open.d/*.json >"$FIX/open-prs.json"
 }

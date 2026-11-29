@@ -18,8 +18,9 @@ ROUTER
   [ -z "${SENIOR_MODE_RUN:-}" ] || echo "Unattended run: nobody answers questions. Take the recommended option for reversible choices; never accept an L spec or an ADR, never touch a protected zone: label needs-human and stop with a report."
 }
 
-# What the board says of the ticket $2: {paths, parent}, the text field Paths of its Project item as a JSON array of
-# globs and its parent epic ({number, title} or null). Nothing when the field is not there or the repository has no
+# What the board says of the ticket $2: {paths, parent, siblings}, the text field Paths of its Project item as a JSON array of
+# globs, its parent epic ({number, title} or null) and, for a parent or an open blocker in another repository of the Project, its
+# ref and its title only when its author passes the trust gate (`siblings`, product.sh). Nothing when the field is not there or the repository has no
 # remote; fails when GitHub does not answer. $1 the repository root.
 context_board() {
   local project slug res
@@ -27,15 +28,21 @@ context_board() {
   slug=$(repo_slug 2>/dev/null) || return 0
   # shellcheck disable=SC2016 # a GraphQL query, not shell
   res=$(gh_bound api graphql -f owner="${slug%%/*}" -f name="${slug#*/}" -F n="$2" -f query='query($owner: String!, $name: String!, $n: Int!) {
-    repository(owner: $owner, name: $name) { issue(number: $n) { parent { number title } projectItems(first: 10) { nodes { project { id }
+    repository(owner: $owner, name: $name) { issue(number: $n) {
+      parent { number title authorAssociation labels(first: 20) { nodes { name } } repository { nameWithOwner } }
+      blockedBy(first: 20) { nodes { number title state authorAssociation labels(first: 20) { nodes { name } } repository { nameWithOwner } } }
+      projectItems(first: 10) { nodes { project { id }
       fieldValueByName(name: "Paths") { ... on ProjectV2ItemFieldTextValue { text } } } } } } }' 2>/dev/null) || return 1
   # shellcheck disable=SC2016 # a jq program, not shell
-  jq -c --arg p "$project" '([.data.repository.issue.projectItems.nodes[]? | select($p == "" or .project.id == $p)
+  jq -c --arg p "$project" --arg slug "$slug" "$TRUST_DEF$PRODUCT_SIBLING_DEF"'([.data.repository.issue.projectItems.nodes[]? | select($p == "" or .project.id == $p)
       | .fieldValueByName.text? // empty][0] // "" | gsub("[\\[\\]\"\u0027]"; "") | [split("[,\\s]+"; null)[] | select(length > 0)]) as $paths
-    | {paths: $paths, parent: (.data.repository.issue.parent // null | if . then {number, title} else null end)}' <<<"$res" 2>/dev/null || true
+    | .data.repository.issue as $i
+    | {paths: $paths, parent: ($i.parent // null | if . and (foreign($slug) | not) then {number, title} else null end),
+       siblings: ([($i.parent // empty | sibling($slug) | . + {kind: "epic"})]
+         + [$i.blockedBy.nodes[]? | select(.state == "OPEN") | sibling($slug) | . + {kind: "waits"}])}' <<<"$res" 2>/dev/null || true
 }
 
-# The ticket $2 as the briefing reads it: the JSON of `gh issue view` plus its `paths` and `parent` (context_board),
+# The ticket $2 as the briefing reads it: the JSON of `gh issue view` plus its `paths`, `parent` and `siblings` (context_board),
 # written to `senior-mode/ticket/<n>.json` of the git directory at each successful load. Exit status 0 when GitHub
 # answered; 1 with the cached JSON when it did not; 2 when it did not and there is no cache. $1 the repository root.
 context_load() {
@@ -43,7 +50,7 @@ context_load() {
   dir=$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || dir=""
   dir=$dir/senior-mode/ticket
   if json=$(gh_bound issue view "$2" --json number,title,state,body,projectItems 2>/dev/null) && board=$(context_board "$1" "$2") &&
-    json=$(jq -c --argjson b "${board:-null}" '. + {paths: ($b.paths // []), parent: ($b.parent // null)}' <<<"$json" 2>/dev/null); then
+    json=$(jq -c --argjson b "${board:-null}" '. + {paths: ($b.paths // []), parent: ($b.parent // null), siblings: ($b.siblings // [])}' <<<"$json" 2>/dev/null); then
     { mkdir -p "$dir" && printf '%s\n' "$json" >"$dir/$2.json.tmp" && mv -f "$dir/$2.json.tmp" "$dir/$2.json"; } 2>/dev/null || true
     printf '%s\n' "$json"
     return 0
@@ -280,6 +287,9 @@ context() {
       fi
       epic_text=$(jq -r '.parent | if . then "#\(.number) \(.title)" else empty end' <<<"$json")
       [ -z "$epic_text" ] || ticket+=$'\n'"Epic: $epic_text"
+      # A parent or blocker of another repository: its text only when its author is trusted (spec 329 §3).
+      ticket+=$(jq -r '.siblings[]? | "\n" + (if .kind == "epic" then "Epic: " else "Waits for: " end) + .ref + " "
+        + (if .omitted then "omitted: not from a collaborator" else .title end)' <<<"$json")
       epic=$(jq -r '.parent.number // empty' <<<"$json")
       # The headings and list markers that `ready` accepts (ready_missing, #611): any heading level, `Acceptance criteria`, `Acceptance`
       # or `Criteria`, a bullet or a numbered list.

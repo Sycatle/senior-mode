@@ -20,7 +20,7 @@ run() { (cd "$repo" && "$cli" "$@") >"$work/out" 2>"$work/err"; }
 jq empty "$schema" || fail "the schema is not valid JSON"
 defaults=$(bash -c '. "$1"; printf "%s" "$DEFAULTS"' _ "$bin/lib/common.sh")
 missing=$(jq -nr --argjson d "$defaults" --slurpfile s "$schema" '
-  [$d | paths(scalars or type == "array") | map(tostring)] as $leaves
+  [$d | paths(scalars or type == "array") | select(map(type) | index("number") | not) | map(tostring)] as $leaves
   | $leaves[] | . as $p
   | select(reduce $p[] as $k ($s[0]; if .properties[$k] then .properties[$k] else {} end) == {})
   | join(".")')

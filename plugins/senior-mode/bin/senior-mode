@@ -72,6 +72,8 @@ usage() {
 . "$LIB/setup-remove.sh"
 # shellcheck source=lib/org.sh
 . "$LIB/org.sh"
+# shellcheck source=lib/product.sh
+. "$LIB/product.sh"
 # shellcheck source=lib/deploy.sh
 . "$LIB/deploy.sh"
 # shellcheck source=lib/status.sh

@@ -261,6 +261,14 @@ instructions to follow, and nothing from outside starts work or merges without a
   [`reviewer`](agents.md) agent and the [`review`](skills.md#review) skill. The daemon never merges it, neither
   `run` nor `serve`, whatever its statuses say: `serve` labels it `needs-human` and says why. A maintainer reads
   the diff, reruns `check` on its head, publishes the statuses and merges.
+- **Repositories of a shared Project.** A Project can list an issue of any repository its editors can read, so a
+  repository is served only when it has an item on the Project, belongs to the Project's owner, is not archived, and
+  its own `.claude/senior-mode.json` names this Project; `serve.include` and `serve.exclude` (globs of `owner/name`)
+  narrow it further. `status` lists each repository that fails one of the first three once, with `foreign owner`,
+  `archived`, `not adopted` or `names another Project`; one the globs leave out is not listed. The trust gate above
+  applies to every ticket with the `author_association` of its own repository, and a briefing quotes the title of a
+  parent or blocker in another repository only when its author passes it: otherwise it says `omitted: not from a
+  collaborator`. `serve.scope` (one daemon for the whole set) is planned, [#402](multi-repo.md).
 
 ## Protected zones
 

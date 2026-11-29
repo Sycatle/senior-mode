@@ -735,13 +735,53 @@ pr_external() {
     or ((["OWNER", "MEMBER", "COLLABORATOR"] | index($p.author_association // "")) == null)' <<<"$1" >/dev/null
 }
 
+# The paths that govern the agents themselves: autonomy.mergeProtected never lifts them (#642).
+RUN_HUMAN_ONLY='[".claude/**", ".github/workflows/**", ".githooks/**"]'
+
+# Why a pull request ($1, head $2) that touches the protected zones $3 (the files, one per line) may not merge, or nothing
+# when it may (#642): it is a person's unless autonomy.mergeProtected is on, none of those files governs the agents
+# (RUN_HUMAN_ONLY) and the statuses of $4 (a JSON list) are success, read here whatever github.requiredChecks says. A pull
+# request that may merge leaves the globs of its zones in $RUN_DIR/<pr>.protected, for run_protected_note.
+run_protected_blocker() {
+  local pr=$1 sha=$2 zones=$3 need=$4 human missing g globs=""
+  if [ "$(config_get autonomy.mergeProtected 2>/dev/null)" != true ]; then
+    echo "it touches a protected zone ($(paste -sd, - <<<"$zones" | sed 's/,/, /g'))"
+    return 0
+  fi
+  human=$(protected_match "$RUN_HUMAN_ONLY" <<<"$zones" | paste -sd, - | sed 's/,/, /g')
+  if [ -n "$human" ]; then
+    echo "it touches a human-only file ($human)"
+    return 0
+  fi
+  if ! missing=$(gh_retry api "repos/$RUN_SLUG/commits/$sha/status" | jq -r --argjson need "$need" '$need
+      - [.statuses[] | select(.state == "success") | .context] | join(" and ")'); then
+    echo "its statuses could not be read"
+  elif [ -n "$missing" ]; then
+    echo "$missing not green"
+  else
+    while IFS= read -r g; do
+      [ -z "$(protected_match "$(jq -nc --arg g "$g" '[$g]')" <<<"$zones")" ] || globs+="${globs:+, }$g"
+    done < <(jq -r '.[]' <<<"$RUN_GLOBS")
+    printf '%s\n' "$globs" | state_write "$RUN_DIR/$pr.protected"
+  fi
+}
+
+# What the merge report of pull request $1 adds when it merged a protected zone on a green security pass (#642).
+run_protected_note() {
+  local f=$RUN_DIR/$1.protected
+  [ -s "$f" ] || return 0
+  printf ', merged a protected zone (%s) on a green security pass' "$(cat "$f")"
+  rm -f "$f"
+}
+
 # Why the pull request $1 (head $2, $3 its REST object) may not merge on its own, in one phrase, or nothing when
 # every bound holds (ADR 0003, 0008, 0018, 0024, 0032): merging is on, the pull request is not external, the server
 # enforces protection (ruleset) or senior-mode does (local: the three statuses whatever github.requiredChecks says, and
 # a branch up to date with the base), no needs-human, the three statuses green on the head, no protected zone among the
-# files GitHub would merge.
+# files GitHub would merge (unless autonomy.mergeProtected and a green security pass, run_protected_blocker).
 run_blocker() {
   local pr=$1 sha=$2 missing="" base files zones gaps reason need='["senior-mode/ci", "senior-mode/review", "senior-mode/security"]'
+  rm -f "$RUN_DIR/$pr.protected"
   # A profile that lifts the independent review (an accepted ADR, process.lifts) drops its status from the bounds, but not for a hotfix (#322).
   if [ "$(config_get process.gates.review 2>/dev/null)" = false ] && ! pr_hotfix "$RUN_SLUG" "$3"; then need='["senior-mode/ci", "senior-mode/security"]'; fi
   if [ "$RUN_MERGE" != true ]; then
@@ -768,8 +808,9 @@ run_blocker() {
     echo "the protected zones could not be read: $RUN_BASE has no .claude/senior-mode.json"
   elif ! files=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr/files" --paginate --jq '.[] | "\(.filename)\t\(.changes // 0)", ((.previous_filename // empty) | "\(.)\t0")'); then
     echo "its changed files could not be read"
-  elif zones=$(protected_match "$RUN_GLOBS" < <(cut -f1 <<<"$files")) && [ -n "$zones" ]; then
-    echo "it touches a protected zone ($(paste -sd, - <<<"$zones" | sed 's/,/, /g'))"
+  elif zones=$(protected_match "$RUN_GLOBS" < <(cut -f1 <<<"$files")) && [ -n "$zones" ] &&
+    reason=$(run_protected_blocker "$pr" "$sha" "$zones" "$need") && [ -n "$reason" ]; then
+    echo "$reason"
   else
     # One commit per ticket (#297), the size budget and Self-review are warnings only (ADR 0034), then their red tests (#306).
     reason=$(delivery_blocker "$RUN_SLUG" "$pr" "$3" "$files" 2>/dev/null)
@@ -821,7 +862,7 @@ run_full_check() {
 # with the reason. $2 is the open pull request as the REST list gives it; the tickets after it are the others
 # delivered by the same pull request (a batch). --match-head-commit refuses a head pushed after the checks.
 run_merge() {
-  local n=$1 pr sha reason m all=("$1" "${@:3}")
+  local n=$1 pr sha reason m note all=("$1" "${@:3}")
   pr=$(jq -r '.[0].number' <<<"$2")
   sha=$(jq -r '.[0].head.sha' <<<"$2")
   reason=$(run_blocker "$pr" "$sha" "$(jq -c '.[0]' <<<"$2")")
@@ -829,10 +870,11 @@ run_merge() {
   if [ -z "$reason" ]; then
     if gh_bound pr merge "$pr" "$(workflow_merge_flag "$RUN_ROOT")" --match-head-commit "$sha" -R "$RUN_SLUG" >/dev/null 2>"$RUN_DIR/$n.merge"; then
       RUN_PRS+=("#$pr")
+      note=$(run_protected_note "$pr")
       serve_backmerge "$n" "$pr"
       hotfix_release "$n" "$pr"
       for m in "${all[@]}"; do
-        RUN_MERGED+=("#$m ${RUN_TITLE[$m]} (pull request #$pr)")
+        RUN_MERGED+=("#$m ${RUN_TITLE[$m]} (pull request #$pr)$note")
         if (item_set "$m" Status Done) >/dev/null; then
           cycle_end "$m"
         else

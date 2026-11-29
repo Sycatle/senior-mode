@@ -65,7 +65,8 @@ serve_verify_main() {
 # A merged pull request: counted, its ticket Done, and the breaker's trips start again at 0. The head of the base branch
 # is checked at the next poll (serve_verify_main).
 serve_done() {
-  local t=$1 pr=$2 m
+  local t=$1 pr=$2 m note
+  note=$(run_protected_note "$pr")
   : | state_write "$SERVE_DIR/main-verify"
   rm -f "$SERVE_DIR/queued-$pr" "$SERVE_DIR/rounds-$t" "$SERVE_DIR/breaker" "$SERVE_DIR/$t.wrong-test" "$SERVE_DIR/$t.retest"
   serve_close_candidates "$t" "$pr"
@@ -73,7 +74,7 @@ serve_done() {
   hotfix_release "$t" "$pr"
   # Every ticket of a batch is done with its one pull request (the lead's <n>.batch).
   for m in $(serve_batch "$t"); do
-    RUN_MERGED+=("#$m ${RUN_TITLE[$m]:-} (pull request #$pr)")
+    RUN_MERGED+=("#$m ${RUN_TITLE[$m]:-} (pull request #$pr)$note")
     if (item_set "$m" Status Done) >/dev/null; then
       cycle_end "$m"
     else

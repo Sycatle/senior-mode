@@ -79,7 +79,8 @@ run config explain models.implementer.S.chore
 grep -q '^winner: repository models\[4\]' "$work/out" || fail "explain S chore: $(cat "$work/out")"
 grep -Eq '^  repository models\[3\]' "$work/out" || fail "explain S chore: the row of the type is not shadowed: $(cat "$work/out")"
 run config explain models.reviewer.M && fail "an incomplete models key was explained"
-run config explain models && grep -q '^models = \[' "$work/out" || fail "explain models: $(cat "$work/out")"
+run config explain models || fail "explain models failed: $(cat "$work/err")"
+grep -q '^models = \[' "$work/out" || fail "explain models: $(cat "$work/out")"
 
 # --- Layers: repository over organization over profile over plugin; local over all. --------------------------------
 reset_layers

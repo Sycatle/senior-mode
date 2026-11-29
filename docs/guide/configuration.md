@@ -185,15 +185,15 @@ print `[]` (an empty line for `github.protection`, `slot`, `slotDown` and `slotU
 ### Multi-repo keys
 
 The keys of [products of several repositories and organizations](multi-repo.md), all optional. A repository that sets none
-behaves as before. Only `project.home` and the `org.*` keys other than `org.allowExec` are read today; the others are **planned**, with the
+behaves as before. Only `project.home`, `serve.include`, `serve.exclude` and the `org.*` keys other than `org.allowExec` are read today; the others are **planned**, with the
 ticket that adds each, and the plugin does not know them yet: `config get` and `config validate` refuse them until then.
 
 | Key | Default | Meaning | Where | Ticket |
 |---|---|---|---|---|
 | `serve.scope` | `repo` | `project`: one `serve` serves every repository of the Project's served set | repository, local | planned, #402 |
-| `serve.include` | `["*"]` | Globs of `owner/name` that bound the served set | repository, local | planned, #451 |
-| `serve.exclude` | `[]` | Globs of `owner/name` left out of the served set, silently | repository, local | planned, #451 |
-| `serve.repos` | `{}` | Map of `owner/name` to the path of a clone on this machine; a missing clone is made with `gh repo clone` | local only | planned, #451 |
+| `serve.include` | `["*"]` | Globs of `owner/name` that bound the served set: a repository that matches none is left out, silently | repository, local | available |
+| `serve.exclude` | `[]` | Globs of `owner/name` left out of the served set, silently (`acme/legacy-*`; `*` also matches `/`, the case is ignored) | repository, local | available |
+| `serve.repos` | `{}` | Map of `owner/name` to the path of a clone on this machine; a missing clone is made with `gh repo clone` | local only | planned, #725 |
 | `serve.repoOrder` | `[]` | Repositories that win a tie in the queue, first to last; the unlisted come last | repository, organization | planned, #455 |
 | `autonomy.repoParallel` | `0` | Cap on the sessions of one repository at once, `0` for none beyond `autonomy.parallel` | repository | planned, #455 |
 | `epics.available` | `merged` | Default `Available:` of a cross-repo ticket: `merged` (closed) or `released` (closed and contained in a published release) | repository, organization | planned, #399 |

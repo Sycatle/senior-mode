@@ -42,6 +42,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `setup-answers.sh`: `setup detect` and `setup answers` (the three questions: detection, profile, config layers).
 - `setup-remove.sh`: `setup remove` (files through a pull request, ruleset, labels, workflows).
 - `org.sh`: the organization layer (`org_layer_read`: fetch, cache and conditional read of `<owner>/.github`), its file and `setup org` (the organization's template Project, its pull request on `<owner>/.github`, `--print-ruleset`).
+- `product.sh`: the served set of a Project (`product_served`: items on it, owner, handshake, `serve.include`/`serve.exclude`; listed by `status.d/product.sh`) and `PRODUCT_SIBLING_DEF` (a sibling's text only when trusted).
 - `status.sh`: `status` (board drift, decisions, dashboard, hierarchy, `--fix`, local facts, the command).
 - `status.d/<name>.sh`: the status sections (one per feature: a JSON part, its order, its text), sourced by a glob; the recipe is at the top of `status.sh`.
 - `status-hygiene.sh`: repository hygiene (stale pull requests, branches, orphans), `--fix`. `status-board.sh`: cycles, board archive, Project health.
@@ -54,8 +55,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `retro-notes.sh`: notes to merge or delete and agent memory drafts, the facts of the `retro` knowledge pull request.
 - `retro-proof.sh`: the run proof of `retro` (merge gate audit, metrics of the period) and `serve`'s hourly snapshot (`snapshots.jsonl`).
 - `ledger.sh`: the cost ledger (`ledger_append`, `ledger_rebuild`, `ledger_running`, `ledger_sum`; `ledger-YYYY-MM` in the serve dir, `serve_step_09_ledger`).
-- `skeleton.sh`: red test skeletons of `start` and their `ready` check.
-- `clean.sh`: `clean` (branches, worktrees).
+- `skeleton.sh`: red test skeletons of `start` and their `ready` check. `clean.sh`: `clean` (branches, worktrees).
 - `run.sh`: `run` (ticket sessions, review, merge, report) and its helpers, `notify`. `decide.sh`: the decision marker of `notify --option`, `notify_plain`, `DECIDE_DEF` (jq), the expiry step.
 - `prompts.sh`: prompts of the run and serve sessions.
 - `schedule.sh`: `schedule install` (cron, systemd).

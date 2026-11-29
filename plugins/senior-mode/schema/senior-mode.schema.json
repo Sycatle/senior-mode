@@ -608,6 +608,8 @@
             "minReleaseDays": { "type": "integer", "minimum": 0, "description": "Days a version must have been published before a Dependabot pull request that bumps it is ready to merge (default 7, or the workspace's own minimumReleaseAge when the project sets one)." }
           }
         },
+        "include": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs of owner/name that bound the served set of a Project (spec 329, section 3): a repository that matches none is not served, and status does not list it (default [\"*\"])." },
+        "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs of owner/name left out of the served set of a Project: a repository that matches one is not served and status does not list it (default [])." },
         "sharedPaths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Root files that parallel tickets each add to (package.json, README.md, a lockfile): a conflict on one is merged additively, or regenerated for a lockfile." }
       }
     },

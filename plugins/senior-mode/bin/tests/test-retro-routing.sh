@@ -227,7 +227,8 @@ grep -q '^api -X POST repos/acme/app/git/refs -f ref=refs/heads/retro/routing -f
 grep -q '^pr create --repo acme/app --head retro/routing --base main --title chore(config): route models' "$GH_LOG" || fail "no pull request: $(cat "$GH_LOG")"
 [ "$(jq -c .models "$FIX/put-content")" = '[{"role":"implementer","size":"M","model":"haiku"}]' ] || fail "the edited config: $(cat "$FIX/put-content")"
 [ "$(jq -c .project.number "$FIX/put-content")" = 3 ] || fail "the rest of the config is kept: $(cat "$FIX/put-content")"
-grep -qx 'sha=filesha' "$FIX/put-fields" && grep -qx 'branch=retro/routing' "$FIX/put-fields" || fail "put fields: $(cat "$FIX/put-fields")"
+{ grep -qx 'sha=filesha' "$FIX/put-fields" && grep -qx 'branch=retro/routing' "$FIX/put-fields"; } || fail "put fields: $(cat "$FIX/put-fields")"
+# shellcheck disable=SC2016 # backquotes of Markdown, not shell
 for want in '| implementer | M | `sonnet` to `haiku` |' 'cheaper model' '50% to 80%' 'retro-routing: models' 'never merges this pull request' '(#304)'; do
   grep -qF -- "$want" "$FIX/pr-body" || fail "the body lacks '$want': $(cat "$FIX/pr-body")"
 done

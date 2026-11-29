@@ -45,10 +45,10 @@ Read from `${CLAUDE_SKILL_DIR}`:
 
 ## Verdict
 
-One PR comment (`gh pr comment`), project language:
+One `gh pr comment`, project language:
 
 - **Verdict:** approve, approve with human merge, or changes requested.
-- **Brief**, then each axis and section: `file:line` findings, blocking or not, each with the fix,
+- **Brief**, then each axis and section applied: `file:line` findings, blocking or not, each with the fix,
   ending `<!-- finding: <slug> -->`.
 - **Not verified:** what you only read.
 - **Filed:** per `review.followUps`, blockers and security risks as issues (`senior-mode issue create ...

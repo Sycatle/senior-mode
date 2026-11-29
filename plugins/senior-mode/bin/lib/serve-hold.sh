@@ -39,7 +39,7 @@ serve_hold_next() {
 }
 
 # Is the hold one that stops the board too (gh or Claude not signed in)? Any other hold stops launches only: a merge
-# needs no session, and the pull request that fixes a red main has to land.
+# needs no session (while main is red only a revert pull request merges, serve_merge).
 serve_held_auth() {
   case $(serve_held cause) in gh-auth | claude-auth) return 0 ;; esac
   return 1

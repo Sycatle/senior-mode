@@ -47,7 +47,8 @@ serve_poll() {
   fi
   serve_band
   # A hold on gh or Claude auth stops everything but the reading of the sessions that ended: no recovery, no merge, no
-  # launch. Any other hold stops the launches only; the green pull requests still merge.
+  # launch. Any other hold stops the launches only; the green pull requests still merge, except while the base branch is red
+  # (a revert pull request apart: serve_merge).
   if [ -s "$SERVE_DIR/held" ] && serve_held_auth; then
     serve_report
     return 0

@@ -559,6 +559,7 @@
         "ticketsPerHour": { "type": "integer", "minimum": 0, "description": "Tickets serve begins in any 60 minutes. 0 (the default) means no limit." },
         "sessionsPerHour": { "type": "integer", "minimum": 0 },
         "minMemoryMB": { "type": "integer", "minimum": 0 },
+        "quotaReserve": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percent of the subscription's usage windows kept for interactive use: serve may use the rest (100 minus this, 10 less while an interactive claude runs) and slows down in bands before it." },
         "minDiskMB": { "type": "integer", "minimum": 0 },
         "startupSeconds": { "type": "integer", "minimum": 0, "description": "Seconds after which a session that died at once counts as a startup death." },
         "startupMinutes": { "type": "integer", "minimum": 1, "description": "Minutes of nothing at all after which the watchdog stops a session." },

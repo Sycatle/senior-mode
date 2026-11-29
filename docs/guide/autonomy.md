@@ -1006,6 +1006,19 @@ node server, a per-slot `COMPOSE_PROJECT_NAME` and the `docker compose down -v` 
 `DATABASE_URL` only when an `.env.example` declares one), writes nothing when it finds none of them, and never overwrites
 an existing file.
 
+### Usage bands
+
+`serve` reads the usage windows of the subscription (`five_hour` and `seven_day`, kept in `usage.json` of the serve dir from the `rate_limit_event` lines of the sessions' streams) and slows down before the limit, so that part of it stays yours. With `B` = 100 minus [`autonomy.quotaReserve`](configuration.md) (80 by default; 10 less while a `claude` process of your user that `serve` did not start runs) and `u` the larger `used_percent` of the two windows:
+
+| `u` | Band | What `serve` does |
+| --- | --- | --- |
+| under 0.6 `B` | `full` | `autonomy.parallel` sessions |
+| 0.6 `B` to 0.85 `B` | `half` | half of `autonomy.parallel` (at least 1); no framing of raw ideas |
+| 0.85 `B` to `B` | `nonew` | no new ticket; reviewers, the integrator and finishing sessions go on |
+| `B` and over | `reserve` | nothing launches until the window resets: held, "usage reserve", with the reset time |
+
+When the seven-day window is 15 points or more over the share of the week elapsed, the target is halved. A signal older than 15 minutes while sessions run is ignored and said once. With no usable signal `serve` keeps the reactive hold on the usage limit a session met, never exceeds `autonomy.parallel`, and logs "no usage signal" once an hour. `senior-mode status` prints the band, the window, the target and the reset time; the daily digest repeats it. The thresholds are first guesses that the proof of [#158](https://github.com/Sycatle/senior-mode/issues/158) measures.
+
 ### Hygiene
 
 `senior-mode clean [--dry-run] [--days N]` removes what is finished, so worktrees and branches do not

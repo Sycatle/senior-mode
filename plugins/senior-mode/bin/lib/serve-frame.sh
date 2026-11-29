@@ -100,6 +100,7 @@ serve_frame() {
   serve_can_launch || return 0
   job=$(serve_frame_job "$items") || return 0
   IFS=$'\t' read -r kind n members <<<"$job"
+  [ "$kind" != idea ] || serve_band_drafts || return 0
   title=$(jq -r --argjson n "$n" '.items[] | select(.number == $n) | .title' <<<"$data")
   git_bound fetch -q origin "$RUN_BASE" 2>/dev/null || true
   wt=$(worktree_path "$RUN_ROOT" "idea-$n")

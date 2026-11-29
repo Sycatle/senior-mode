@@ -80,7 +80,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `retro.routing.minSessions` | `10` | Sessions of a role and size that the configured model, and the model it is compared with, each need before [`retro`](commands.md#retro) proposes a routing change (a positive whole number); below it, no proposal |
 | `retro.routing.rateMargin` | `0.1` | Gain in first-pass review rate (pull requests approved with no changes requested), a fraction above 0 and up to 1, that makes `retro` propose a stronger model: 0.1 is ten points |
 | `retro.routing.costMargin` | `0.2` | Saving in mean cost per session (API-equivalent dollars), a fraction above 0 and up to 1, that makes `retro` propose a cheaper model that has no lower first-pass rate: 0.2 is 20% |
-| `models` | `[]` | Routing rows `{role, size, type, model, effort, tier}` (`role` an agent role or `*`, `size` one Size or a list, `type` one or a list, `model` required): the model of a role at a size. [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304); the launch of sessions reads the rows with the routing table of #406, until then they are the record of the decision |
+| `models` | `[]` | Routing rows of the [model routing table](#model-routing-table): `{role, size, type, model, effort, provider, tier, escalate, fallback, budget}` (`model` required). [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304). The launch of sessions does not read the rows yet (#762) |
 | `bestOf.n` | `1` | Candidates [`serve`](autonomy.md#best-of-n) tries for a ticket whose pull request still has changes requested after its 2 fix rounds, that pull request being the first (1 to 3; `1`, the default, turns it off) |
 | `commands.coverage` | the preset's | Command that runs the tests and writes the report of `ratchet.coverage.report`: lcov from the runner (vitest, jest, c8) for node, `coverage xml` for python, `go test -coverprofile` converted to Cobertura with `gocover-cobertura` for go, `cargo llvm-cov --lcov` for rust. It is not a check, and a coverage command the project already has is kept |
 | `ratchet.lint.command` | the preset's | Lint command whose output the [ratchet](#ratchet-for-legacy-code) reads, in a machine format: ESLint (`--format json`), ruff (`--output-format json`), golangci-lint (`--out-format json`), clippy (`--message-format json`), or a list of `{ "file", "rule", "line" }`; the presets of node, python, go and rust have one, the generic preset none |
@@ -362,6 +362,38 @@ A repository that wants the whole of the old process sets, in `.claude/senior-mo
 ```json
 { "process": { "profile": "strict" }, "autonomy": { "merge": false, "parallel": 1, "maxTickets": 3, "ticketsPerHour": 6, "maxConsecutiveFailures": 2, "sessionTimeout": 90 }, "wip": 1, "bestOf": { "n": 2 } }
 ```
+
+### Model routing table
+
+`models` is a list of rows, and the plugin's own defaults are rows too (the models and efforts of ADR 0004, and ADR 0014's one
+retry of the implementer on Opus). A row matches a ticket by `role` (an agent role, a custom role or `*`), `size` and `type` (one
+value or a list; absent means any), and chooses `model`, `effort`, `tier`, `provider`, `escalate`, `fallback` and `budget`:
+
+```json
+"models": [
+  { "role": "implementer", "size": "S", "model": "sonnet", "effort": "medium" },
+  { "role": "implementer", "size": ["M", "L"], "model": "sonnet", "effort": "high",
+    "escalate": [{ "after": 1, "model": "opus", "effort": "high" }], "fallback": { "model": "sonnet" },
+    "budget": { "sessions": 3, "cost": 8.0 } },
+  { "role": "reviewer", "model": "opus", "effort": "high" },
+  { "role": "*", "type": "chore", "model": "haiku", "effort": "low" },
+  { "role": "implementer", "type": "chore", "provider": "local", "model": "qwen3-coder", "tier": 1, "effort": "low" }
+]
+```
+
+The row with the most dimensions that are not wildcards (role, size, type) wins; among equal rows the one of the highest layer
+(local, repository, organization, profile, plugin) wins, each layer's `models` being read on its own, not merged with the
+others. Within one layer, rows with as many dimensions but not the same ones (a role and a type against a role and a size)
+are ordered by the file: the later row wins. Two rows of one layer that name the same dimensions and both match one ticket are an
+error of `config validate`, which names both. With no `models` key, every role resolves as the plugin's rows say. `senior-mode
+config explain models.<role>.<size>.<type>` (`models.implementer.M.bug`) prints the winning row and the rows it shadows, each with
+its layer and why.
+
+`config validate` also checks the floors for every role, size and type: the model of `reviewer`, of `security` and of each
+blocking reviewer role differs from the implementer's and has a tier at least as high (`haiku` 1, `sonnet` 2, `opus` 3, a family
+name inside a full model id counts). A model of another family needs `tier` in its row, for the implementer's and the
+reviewers' rows. `escalate`, `fallback`, `budget` and `provider` are accepted by the schema; the launch of sessions reads the
+rows, their escalation, fallback and budget, in a later release (#762).
 
 ### Diagnosing the configuration
 

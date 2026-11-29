@@ -662,6 +662,12 @@ command, not a model, applies these bounds:
   no ticket, so nothing is labelled: `run` says so on stderr and in its report, and records the outcome
   in `docs-outcome.json` next to the ticket records (`retro` does not read it). Its branch and worktree
   (`~/.local/share/senior-mode/worktrees/<repo>/run-docs-<stamp>`) are kept, and `run` ends normally.
+- **The tmux server is serve's own:** when tmux is installed and no server runs, the first launch starts one with
+  `setsid`, as the tmux session `senior-mode-run` and its `keeper` window, before the window of any ticket. The server
+  is in no session's process group, so the processes a finished session left behind (killed at the next poll) never
+  include it, and the other sessions' windows live on. Whatever its directory, a process named `tmux` is never killed
+  as a leftover; a stray process of the same group in the worktree still is. Without tmux, sessions run in the
+  background as before.
 - **Window that does not start:** if tmux cannot start the window of a session (the first one or the
   retry on Opus), the ticket fails at once instead of waiting for the timeout: `needs-human`, a comment
   with the path of tmux's error output, a `failed` record, one failure for the circuit breaker.

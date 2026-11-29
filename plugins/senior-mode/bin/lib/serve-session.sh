@@ -279,6 +279,16 @@ serve_recover() {
       echo "serve: #$n has lost its session $count times; needs-human"
       notify needs-human "$n" "serve found the ticket In progress with no live session $count times (autonomy.maxConsecutiveFailures); the session files are in $SERVE_DIR"
     else
+      # Its next session resumes the one that was lost (#388).
+      if [ -f "$SERVE_DIR/$n.meta" ]; then
+        case $(jq -r '.role // "ticket"' "$SERVE_DIR/$n.meta" 2>/dev/null) in
+          ticket | test-author)
+            want=$(jq -r '.model // "sonnet"' "$SERVE_DIR/$n.meta" 2>/dev/null) || want=sonnet
+            serve_interrupted "$n" "a restart of serve" "$want"
+            state_put "$SERVE_DIR/$n.model" "$want"
+            ;;
+        esac
+      fi
       # A lost batch session puts every ticket of the batch back.
       for m in ${marked[$n]:-$(serve_batch "$n")}; do
         if (item_set "$m" Status Ready) >/dev/null; then

@@ -41,6 +41,7 @@ serve_patterns() {
     startup) echo 'still loading your organization' ;;
     apierror) echo 'No messages returned from query|API Error|api_error|Error: .*\bAPI\b' ;;
     readonly) echo '\.claude/settings(\.local)?\.json.*(read-only file system|operation not permitted|permission denied)|(read-only file system|operation not permitted|permission denied).*\.claude/settings(\.local)?\.json' ;;
+    resume) echo 'No conversation found|session [^ ]* (was )?not found|(cannot|could not|unable to) (read|load|parse|find) [^.]*(transcript|conversation)|(transcript|conversation) [^.]*(is missing|corrupt|unreadable)' ;;
     transient) echo 'EAI_AGAIN|ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|getaddrinfo|socket hang up|could not resolve host|temporary failure in name resolution|network is unreachable|unable to connect|connection error|fetch failed|error connecting to api\.|API Error: (429|5[0-9][0-9])|HTTP 5[0-9][0-9]|overloaded_error|\boverloaded\b|"type": ?"api_error"|internal server error|bad gateway|service unavailable|gateway time-?out|still loading your organization|cannot allocate memory|ENOMEM|(connection|request|operation|gh|git|API) (call )?timed out' ;;
   esac
 }
@@ -53,6 +54,37 @@ serve_backoff() {
   [ "$delay" -le "$SERVE_BACKOFF_MAX" ] || delay=$SERVE_BACKOFF_MAX
   jit=${SENIOR_MODE_BACKOFF_JITTER:-$((RANDOM % 21))}
   echo $((delay + delay * jit / 100))
+}
+
+# The session of the ticket $1 was interrupted ($2 the cause, on one line): its next session resumes it with `claude --resume`, or starts again
+# from a checkpoint of its branch (run_relaunch, #388, spec 373 section 5). <n>.interrupted holds the model ($3, the session's by default),
+# the cause, then the last 30 lines of the log. Only a session of a ticket or a test-author is resumed: another role starts again from the pull request.
+serve_interrupted() {
+  local n=$1 cause=${2//$'\n'/ } model=${3:-${RUN_MODEL[$1]:-sonnet}}
+  case ${RUN_ROLE[$n]:-ticket} in reviewer | integrator | framer) return 0 ;; esac
+  {
+    printf '%s\n%s\n' "$model" "${cause:0:200}"
+    tail -n 30 "$SERVE_DIR/$n-$model.log" 2>/dev/null | tr -d '\000' || true
+  } | state_write "$SERVE_DIR/$n.interrupted"
+}
+
+# A session that resumed (<n>.resuming, run_relaunch) and could not: claude says the conversation is not there (`No conversation found`,
+# a transcript that is gone or unreadable). Resuming it again cannot work: two failed resumes are on record, and the next session of the
+# ticket starts again from its branch. Returns 1 for any other end.
+serve_resume_end() {
+  local n=$1 text
+  [ -s "$SERVE_DIR/$n.resuming" ] && [ ! -s "$SERVE_DIR/$n.outcome" ] || return 1
+  [ "$(cat "$SERVE_DIR/$n.exit" 2>/dev/null || echo gone)" != 0 ] || return 1
+  text=$({
+    tail -c 4000 "$RUN_DIR/$n-${RUN_MODEL[$n]}.json" 2>/dev/null
+    tail -c 4000 "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" 2>/dev/null
+  } || true)
+  grep -qiE "$(serve_patterns resume)" <<<"$text" || return 1
+  state_put "$SERVE_DIR/$n.resumefail" 2
+  state_write "$SERVE_DIR/$n.interrupted" <"$SERVE_DIR/$n.resuming"
+  rm -f "$SERVE_DIR/$n.resuming"
+  echo "#$n: the session could not be resumed, its conversation is not there; the next one starts again from its branch" >&2
+  serve_give_back "$n"
 }
 
 # RUN_ON_EXIT of serve (see run_reap): a session that ended on the subscription usage limit and said nothing
@@ -81,6 +113,7 @@ serve_limit() {
   echo "#$n: the session hit the usage limit; nothing is launched until $(date -d "@$until" '+%F %T' 2>/dev/null || echo "$until")" >&2
   # The ticket goes back to Ready: its start is not one against autonomy.ticketsPerHour (#355).
   [ "${RUN_ROLE[$n]:-ticket}" != ticket ] || serve_start_back "$n"
+  serve_interrupted "$n" "the usage limit"
   serve_give_back "$n"
   return 0
 }
@@ -187,6 +220,7 @@ serve_classify() {
 # launch. A ticket's end clears the backoffs. Returns 0 when it took care of the end.
 serve_end() {
   local n=$1 class cause why diag
+  serve_resume_end "$n" && return 0
   serve_limit "$n" && return 0
   IFS='|' read -r class cause why < <(serve_classify "$n")
   case $class in
@@ -222,6 +256,7 @@ serve_end() {
 serve_vanished() {
   local n=$1 class cause why
   [ ! -s "$RUN_DIR/$n.outcome" ] || return 1
+  serve_resume_end "$n" && return 0
   IFS='|' read -r class cause why < <(serve_classify "$n")
   case $class in
     environment) serve_environment "$n" "$cause" "#$n: ${why:-the session ended on an environment problem}" ;;
@@ -282,7 +317,8 @@ serve_settled() {
     echo "#$n: the API answers again after $count transient ends"
     notify recovered "" "#$n: the session ran again after $count transient ends in a row"
   fi
-  rm -f "$SERVE_DIR/$n.transient" "$SERVE_DIR/$n.resumed" "$SERVE_DIR/$n.retry" "$SERVE_DIR/$n.model" "$SERVE_DIR/startup-streak" \
+  rm -f "$SERVE_DIR/$n.interrupted" "$SERVE_DIR/$n.resuming" "$SERVE_DIR/$n.resumefail" "$SERVE_DIR/$n.relaunch" \
+    "$SERVE_DIR/$n.transient" "$SERVE_DIR/$n.resumed" "$SERVE_DIR/$n.retry" "$SERVE_DIR/$n.model" "$SERVE_DIR/startup-streak" \
     "$SERVE_DIR/launch-backoff-until" "$SERVE_DIR/limit-streak" "$SERVE_DIR/$n.envfail" "$SERVE_DIR/$n.envhold" "$SERVE_DIR/$n.apierror" "$SERVE_DIR/$n.diagnosis"
 }
 
@@ -413,6 +449,12 @@ serve_env_held() {
 serve_transient() {
   local n=$1 cause=$2 why=$3 count delay now until model=${RUN_MODEL[$1]} life streak
   count=$(state_update state_counter_add "$SERVE_DIR/$n.transient") || count=1
+  # A resumed session that died at startup is one failed resume of the two that make the ticket start again from its branch (#388).
+  if [ -e "$SERVE_DIR/$n.resuming" ]; then
+    [ "$cause" != startup ] || state_update state_counter_add "$SERVE_DIR/$n.resumefail" >/dev/null || true
+    rm -f "$SERVE_DIR/$n.resuming"
+  fi
+  serve_interrupted "$n" "${why:-$cause}" "$model"
   delay=$(serve_backoff "$count")
   now=$(serve_now)
   until=$((now + delay))

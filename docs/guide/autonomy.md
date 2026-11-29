@@ -945,6 +945,21 @@ Every poll also removes what a session left behind: the processes of its group o
 them runs inside its worktree, so that a reused group number is never signalled), and a git `index.lock` over 10 minutes
 old with no `git` process in its repository.
 
+### Resuming an interrupted session
+
+`serve` gives every session an id when it launches it (`--session-id`, in `<n>.sid` and in the `session` field of `<n>.meta`, written
+before the session runs). A session of a ticket or a test-author that is cut short (a transient error, the usage limit once it is
+reset, the watchdog's first stop, a restart of `serve` that lost it) is not started again from scratch: `claude -p --resume <id>` runs
+in its worktree, on its model and with its role, with the prompt "The session was interrupted by `<cause>`; continue where you
+stopped." It counts for `autonomy.sessionsPerHour`, not for `autonomy.ticketsPerHour`. A ticket whose process group is still alive is
+not launched at all.
+
+When `--resume` cannot work, the ticket's next session starts again on the same branch, with its original prompt and a checkpoint
+built from git and GitHub: the commits ahead of the base, the pull request with its statuses and review comments, `git status
+--short` and the last 30 lines of the log of the interrupted session. It does so when `claude` says the conversation is not there
+(`No conversation found`, a transcript that is gone or unreadable), when no id is known (another `agent.command`), and after two
+resumes in a row that died at startup. A ticket's own end, delivered or failed, starts the count again.
+
 ### The chaos suite
 
 `plugins/senior-mode/bin/tests/test-chaos.sh` runs `serve` against stubs of `gh`, `claude` and `tmux` (a stateful board,

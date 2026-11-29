@@ -2,9 +2,9 @@
 
 ## Commands
 
-- Verify everything: `plugins/senior-mode/bin/senior-mode check` (manifests, shellcheck, docs drift, tests).
-- One test file: `plugins/senior-mode/bin/tests/test-<name>.sh`; hooks: `plugins/senior-mode/hooks/tests/`.
-- shellcheck: `.github/scripts/shellcheck.sh` (follows the sources of the CLI with `-x`).
+- Verify everything: `plugins/senior-mode/bin/senior-mode check` (manifests, shellcheck, docs drift, tests); shellcheck alone: `.github/scripts/shellcheck.sh`.
+- One test: `plugins/senior-mode/bin/tests/test-<name>.sh`; hooks: `plugins/senior-mode/hooks/tests/`.
+- Serve tests: `bin/tests/test-serve-<group>.sh`, each sourcing `bin/tests/lib/serve-fixture.sh` (stubs, helpers).
 
 ## CLI module map
 

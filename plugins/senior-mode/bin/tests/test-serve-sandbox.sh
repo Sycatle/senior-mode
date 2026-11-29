@@ -2,7 +2,7 @@
 # Tests for serve and the sandbox decision (#760, spec 328 section 2.1): the launch path calls sandbox_decide, the host note is
 # logged once per local day, `required` without a runtime or a model credential holds every launch with cause `sandbox` (an
 # approved pull request still merges), and the hold lifts with one `recovered` alert when they appear. Offline, with the stubs
-# of test-serve.sh (gh, claude, curl): the runtime is a stub named by sandbox.runtime.
+# of lib/serve-fixture.sh (gh, claude, curl): the runtime is a stub named by sandbox.runtime.
 # shellcheck disable=SC2016 # jq programs and stub bodies, not expanded here
 set -u
 cli=$(cd "$(dirname "$0")/.." && pwd)/senior-mode

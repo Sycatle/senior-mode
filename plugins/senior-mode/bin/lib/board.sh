@@ -1223,7 +1223,7 @@ board_data() {
         | {number: $c.number, title: $c.title, url: $c.url, open: ($c.state == "OPEN"), itemId: $iid, archived: $arch, closedAt: $c.closedAt,
            status: status, priority: single("Priority"), size: single("Size"), severity: single("Severity"), paths: (text("Paths") // ""),
            labels: [$c.labels.nodes[].name], assoc: $c.authorAssociation, milestone: $c.milestone.title, due: $c.milestone.dueOn,
-           updated: ([$c.updatedAt, $moved] | map(select(. != null)) | max),
+           updated: ([$c.updatedAt, $moved] | map(select(. != null)) | max), moved: $moved,
            blockers: [$c.blockedBy.nodes[] | select(.state == "OPEN") | blocker], last: lastc($c), decision: decisionc($c), parent: ($c.parent | epic_of),
            spec: ([($c.body // "") | scan("docs/specs/[A-Za-z0-9._-]+\\.md")][0])}
         | . + {orphan: orphan($hier; $c.body | part_of)}],
@@ -1270,17 +1270,57 @@ TRUST_DEF='def trusted: . as $i | (($i.labels | index("triage")) | not)
 # shellcheck disable=SC2016 # a jq program, not shell
 HAS_CRITERIA_DEF='def has_criteria: test("(^|\n)#{1,6}[ \t]*(acceptance criteria|acceptance|criteria)[ \t]*:?[ \t]*\n+[ \t]*([-*]|[0-9]+[.)])[ \t]+\\S"; "i");'
 
-# The tickets `run` and `next` take (spec 0001 §7): Ready, open, trusted, not size L unless its spec is merged (`specMerged`, ADR 0034), not blocked (open
-# "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603), not to deliver interactively (`interactive`, #822). Sorted by Priority
-# (P0 first), a critical Severity ahead of the others, then milestone due date, then number.
+# The blocked-by graph of a board_data result (#724, spec 327 §2): a node is an open ticket, or an open blocker that is not on
+# the board (weight 3); an edge runs from a blocker to the ticket it blocks. Weights: S 1, M 3, L 8, no Size 3. `sched` gives
+# `cp`, per node, its weight plus the largest `cp` of the tickets it blocks inside the same milestone (the longest chain that
+# cannot start before it ends); `max`, the largest `cp` of each milestone; `adj`, the edges, for `reach`. The tickets of a cycle
+# (or between two) are left out of the graph: they are not schedulable. `reach` counts the open tickets that depend on a node,
+# directly or not, in any milestone.
 # shellcheck disable=SC2016 # a jq program, not shell
-PICK_DEF=$TRUST_DEF'def pick: . as $d | [.items[] | select(.open and trusted and .status == "Ready" and (.size != "L" or .specMerged == true) and (.blockers | length == 0)
+SCHED_DEF='def wt: if .size == "S" then 1 elif .size == "M" then 3 elif .size == "L" then 8 else 3 end;
+  def sched: [.items[] | select(.open)] as $its
+    | ($its | map({key: (.number | tostring), value: {w: wt, m: .milestone}}) | from_entries) as $on
+    | def nw($n): $on[$n].w // 3;
+      def nm($n): $on[$n].m;
+      [$its[] | (.number | tostring) as $t | .blockers[] | {from: tostring, to: $t}] | unique as $edges
+    | ($edges | group_by(.from) | map({key: .[0].from, value: map(.to)}) | from_entries) as $out
+    | ($edges | group_by(.to) | map({key: .[0].to, value: map(.from)}) | from_entries) as $in
+    | def alive($cur): ($cur | map({key: ., value: true}) | from_entries) as $L
+        | [$cur[] | select(any(($in[.] // [])[]; $L[.]) and any(($out[.] // [])[]; $L[.]))];
+      ([$edges[] | .from, .to] | unique) as $nodes
+    | ($nodes | until(. as $c | alive($c) == $c; alive(.)) | map({key: ., value: true}) | from_entries) as $cyc
+    | ($out | with_entries(select($cyc[.key] | not) | .value |= map(select($cyc[.] | not)))) as $adj
+    | (($on | keys) + $nodes | unique | map(select($cyc[.] | not))) as $all
+    | ($all | map({key: ., value: nw(.)}) | from_entries) as $w0
+    | def step($c): $w0 | with_entries(.key as $k | .value += ([($adj[$k] // [])[] | select(nm($k) != null and nm(.) == nm($k)) | $c[.]] | max // 0));
+      ($w0 | until(. as $c | step($c) == $c; . as $c | step($c))) as $cp
+    | {cp: $cp, adj: $adj,
+       max: ([$all[] | select(nm(.) != null) | {m: nm(.), cp: $cp[.]}] | group_by(.m) | map({key: .[0].m, value: (map(.cp) | max)}) | from_entries)};
+  def reach($adj; $s): {seen: {}, front: [$s]}
+    | until(.front | length == 0; .seen as $seen | ([.front[] | ($adj[.] // [])[]] | unique | map(select($seen[.] | not))) as $new
+      | {seen: ($seen + ($new | map({key: ., value: true}) | from_entries)), front: $new})
+    | .seen | length;'
+
+# The tickets `run` and `next` take (spec 0001 §7): Ready, open, trusted, not size L unless its spec is merged (`specMerged`, ADR 0034), not blocked (open
+# "blocked by" link, `blocked` label), not waiting for information (`needs-info`) or for a decision (`needs-decision`, #363), not reserved for a person (`needs-human`, #603), not to deliver interactively (`interactive`, #822).
+# Their order (#724) is the first difference in: urgent first (P0, a critical Severity, or Ready for over 72 hours: the board
+# item's `moved`, its last change); the milestone due date (none last); `cp`, descending; `unblocks`, descending; Priority
+# (P0 first); Size (S before M); the number. Each ticket also carries `cp`, `unblocks` and `critical` (the milestone's largest `cp`).
+# The clock is SENIOR_MODE_NOW (epoch seconds) when set.
+# shellcheck disable=SC2016 # a jq program, not shell
+PICK_DEF=$TRUST_DEF$SCHED_DEF'def pick: . as $d | sched as $g
+  | (if ($ENV.SENIOR_MODE_NOW // "") != "" then ($ENV.SENIOR_MODE_NOW | tonumber) else now end) as $now
+  | def prio: [(.priority // "") | scan("^P([0-9]+)") | .[0] | tonumber] | first // 99;
+    def aged: .moved != null and ($now - (.moved | try fromdateiso8601 catch $now)) > 259200;
+    def urgent: prio == 0 or .severity == "critical" or aged;
+  [.items[] | select(.open and trusted and .status == "Ready" and (.size != "L" or .specMerged == true) and (.blockers | length == 0)
     and ($d.hierarchy.enforce != true or .orphan == null)
     and ((.labels | index("blocked")) | not) and ((.labels | index("needs-info")) | not)
     and ((.labels | index("needs-decision")) | not) and ((.labels | index("needs-human")) | not)
-    and ((.labels | index("interactive")) | not))]
-  | sort_by([([(.priority // "") | scan("^P([0-9]+)") | .[0] | tonumber] | first // 99),
-    (if .severity == "critical" then 0 else 1 end), (.due // "9999"), .number]);'
+    and ((.labels | index("interactive")) | not))
+    | ($g.cp[.number | tostring] // wt) as $cp
+    | . + {cp: $cp, unblocks: reach($g.adj; .number | tostring), critical: (.milestone != null and $cp == $g.max[.milestone])}]
+  | sort_by([(if urgent then 0 else 1 end), (.due // "9999"), -.cp, -.unblocks, prio, ({S: 0, M: 1, L: 2}[.size // ""] // 3), .number]);'
 
 # The Paths of a ticket (#174, #152): globs separated by commas. Two globs overlap when their static
 # parts do: the text before the first wildcard, cut back to a whole directory when there is one, so a
@@ -1368,7 +1408,7 @@ pick() {
   cap=$(batch_cap) || exit 1
   if [ "$json" = true ]; then
     jq -c --argjson max "${max:-0}" --argjson cap "$cap" "$PICK_DEF$PATHS_DEF$BATCH_DEF"'pick | if $max > 0 then .[:$max] else . end
-      | batched($cap) | map({number, title, url, priority, size, milestone, due, paths: globs, batch})' <<<"$data"
+      | batched($cap) | map({number, title, url, priority, size, milestone, due, paths: globs, batch, cp, unblocks, critical})' <<<"$data"
   else
     jq -r --argjson max "${max:-0}" --argjson cap "$cap" "$PICK_DEF$PATHS_DEF$BATCH_DEF"'pick | if $max > 0 then .[:$max] else . end
       | batched($cap)

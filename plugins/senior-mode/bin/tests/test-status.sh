@@ -172,7 +172,7 @@ run() { : >"$GH_LOG"; : >"$FIX/bodies"; : >"$FIX/status-updates"; (cd "$repo" &&
 calls() { wc -l <"$GH_LOG" | tr -d ' '; }
 json() { jq -c "$1" "$work/out"; }
 
-# pick: Priority, then milestone due date, then number; blocked, needs-info, needs-human (#603) and size L are left out.
+# pick: urgent (P0) first, then milestone due date, then cp, then number (#724); blocked, needs-info, needs-human (#603) and size L are left out.
 run pick || fail "pick exited non-zero: $(cat "$work/err")"
 want='11
 16
@@ -233,12 +233,98 @@ GH_GQL_ERROR=repository.pullRequests.nodes.0.commits.nodes.0.commit.statusCheckR
 [ "$(json 'map(.number)')" = "[11,16,12,10]" ] || fail "pick with forbidden check runs: $(cat "$work/out")"
 GH_GQL_ERROR=node.items.nodes.0 run pick --json && fail "pick with another forbidden path succeeded"
 
-# A critical ticket leads its priority, ahead of an earlier milestone; Severity is read from the board.
+# A critical ticket is urgent like a P0, so it sorts by milestone due date among them (#724); Severity is read from the board.
 cp "$FIX/page-first.json" "$FIX/page-first.keep"
 crit=$(item 30 Ready "P0 now" S '"2028-01-01T00:00:00Z"' '[]' '[]' | jq -c '.fieldValues.nodes += [{name: "critical", field: {name: "Severity"}}]')
 jq -c --argjson c "$crit" '.data.node.items.nodes += [$c]' "$FIX/page-first.keep" >"$FIX/page-first.json"
 run pick --json || fail "pick with a critical ticket failed: $(cat "$work/err")"
-[ "$(json 'map(.number)')" = "[30,11,16,12,10]" ] || fail "critical not first: $(cat "$work/out")"
+[ "$(json 'map(.number)')" = "[11,30,16,12,10]" ] || fail "critical not urgent: $(cat "$work/out")"
+cp "$FIX/page-first.keep" "$FIX/page-first.json"
+
+# Order (#724): urgent (P0, critical Severity, Ready over 72 hours), milestone due date, critical path (cp), unblocks, Priority, Size,
+# number. cp and unblocks come from the blocked-by graph; a cycle is not schedulable.
+cp "$FIX/page-first.json" "$FIX/page-first.keep"
+inms() { jq -c --arg t "$1" --argjson d "$2" '.content.milestone = {title: $t, dueOn: $d}'; }
+since() { jq -c --arg t "$(ago $(($1 * 3600)))" '.updatedAt = $t'; }
+blocked_by() { printf '[{"number": %s, "state": "OPEN"}]' "$1"; }
+ord() { # <items...> from stdin as a jq slurp; prints the board to $FIX/page-first.json
+  page "" "$(jq -sc '.')" >"$FIX/page-first.json"
+}
+# A (P2) blocks two tickets, B (P1) none, one milestone: A first; B at P0: B first.
+ord < <(
+  item 70 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 71 Ready "P1 next" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 72 Backlog "P2 later" S null '[]' "$(blocked_by 70)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 73 Backlog "P2 later" S null '[]' "$(blocked_by 70)" | inms m1 '"2027-01-01T00:00:00Z"'
+)
+run pick --json || fail "pick of a critical path failed: $(cat "$work/err")"
+[ "$(json 'map(.number)')" = "[70,71]" ] || fail "A (P2, blocks two) is not before B (P1): $(cat "$work/out")"
+[ "$(json 'map([.cp, .unblocks, .critical])')" = "[[2,2,true],[1,0,false]]" ] || fail "cp, unblocks, critical: $(json 'map({number, cp, unblocks, critical})')"
+ord < <(
+  item 70 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 71 Ready "P0 now" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 72 Backlog "P2 later" S null '[]' "$(blocked_by 70)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 73 Backlog "P2 later" S null '[]' "$(blocked_by 70)" | inms m1 '"2027-01-01T00:00:00Z"'
+)
+run pick --json || fail "pick with a P0 failed: $(cat "$work/err")"
+[ "$(json 'map(.number)')" = "[71,70]" ] || fail "a P0 is not first: $(cat "$work/out")"
+
+# cp follows the chain inside one milestone (S 1, M 3, L 8, no Size 3); unblocks counts the dependents, directly or not, in any
+# milestone; a blocker of another milestone adds nothing to cp; a blocker not on the board is a node of weight 3.
+ord < <(
+  item 80 Ready "P2 later" M null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 81 Backlog "P2 later" S null '[]' "$(blocked_by 80)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 82 Backlog "P2 later" "" null '[]' "$(blocked_by 81)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 83 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 84 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 85 Backlog "P2 later" L null '[]' "$(blocked_by 84)" | inms m2 '"2027-01-01T00:00:00Z"'
+  item 86 Backlog "P2 later" S null '[]' '[{"number": 900, "state": "OPEN"}, {"number": 83, "state": "OPEN"}]' | inms m1 '"2027-01-01T00:00:00Z"'
+)
+run pick --json || fail "pick with chains failed: $(cat "$work/err")"
+[ "$(json 'map({key: (.number | tostring), value: [.cp, .unblocks, .critical]}) | from_entries')" = \
+  '{"80":[7,2,true],"83":[2,1,false],"84":[1,1,false]}' ] || fail "cp over a chain: $(json 'map({number, cp, unblocks, critical})')"
+[ "$(json 'map(.number)')" = "[80,83,84]" ] || fail "order by cp: $(cat "$work/out")"
+
+# Equal cp, unblocks, Priority and Size: the lower number first, whatever the order of the board, the same on every run.
+ord < <(item 92 Ready "P2 later" S null '[]' '[]'; item 90 Ready "P2 later" S null '[]' '[]'; item 91 Ready "P2 later" S null '[]' '[]')
+run pick --json || fail "pick of ties failed"
+[ "$(json 'map(.number)')" = "[90,91,92]" ] || fail "tie order: $(cat "$work/out")"
+cp "$work/out" "$work/out.first"
+run pick --json || fail "second pick of ties failed"
+cmp -s "$work/out" "$work/out.first" || fail "two runs print another order"
+
+# A milestone due earlier precedes a later one whatever the cp.
+ord < <(
+  item 100 Ready "P2 later" M null '[]' '[]' | inms late '"2027-06-01T00:00:00Z"'
+  item 101 Backlog "P2 later" L null '[]' "$(blocked_by 100)" | inms late '"2027-06-01T00:00:00Z"'
+  item 102 Ready "P2 later" S null '[]' '[]' | inms early '"2027-01-01T00:00:00Z"'
+  item 103 Ready "P2 later" M null '[]' '[]'
+)
+run pick --json || fail "pick of milestones failed"
+[ "$(json 'map(.number)')" = "[102,100,103]" ] || fail "a milestone due earlier is not first: $(cat "$work/out")"
+
+# Ready for more than 72 hours (the board item's last change) sorts with the urgent ones; 71 hours does not.
+ord < <(
+  item 110 Ready "P2 later" S null '[]' '[]' | inms early '"2027-01-01T00:00:00Z"'
+  item 111 Ready "P2 later" S null '[]' '[]' | since 73
+  item 112 Ready "P2 later" S null '[]' '[]' | since 71
+  item 113 Ready "P0 now" S null '[]' '[]' | inms late '"2027-06-01T00:00:00Z"'
+)
+run pick --json || fail "pick of aged tickets failed"
+[ "$(json 'map(.number)')" = "[113,111,110,112]" ] || fail "a ticket Ready for 73 hours is not urgent: $(cat "$work/out")"
+
+# A blocked-by cycle is neither listed nor an error; the others are, and a ticket that blocks a cycle member is still picked.
+ord < <(
+  item 120 Ready "P0 now" S null '[]' '[{"number": 121, "state": "OPEN"}, {"number": 123, "state": "OPEN"}]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 121 Ready "P0 now" S null '[]' "$(blocked_by 120)" | inms m1 '"2027-01-01T00:00:00Z"'
+  item 122 Ready "P2 later" S null '[]' '[]'
+  item 123 Ready "P2 later" S null '[]' '[]' | inms m1 '"2027-01-01T00:00:00Z"'
+  item 124 Backlog "P2 later" S null '[]' "$(blocked_by 123)" | inms m1 '"2027-01-01T00:00:00Z"'
+)
+run pick --json || fail "pick with a cycle exited non-zero: $(cat "$work/err")"
+[ "$(json 'map(.number)')" = "[123,122]" ] || fail "pick with a cycle: $(cat "$work/out")"
+[ "$(json '.[0] | [.cp, .unblocks]')" = "[2,1]" ] || fail "a cycle member counts in cp or unblocks: $(json 'map({number, cp, unblocks})')"
+run pick || fail "plain pick with a cycle failed"
 cp "$FIX/page-first.keep" "$FIX/page-first.json"
 
 # Batches (#189): Ready S tickets whose Paths overlap are grouped, up to 3 (and limits.prLines / 50, an S being
@@ -262,22 +348,22 @@ batch_items=$(jq -sc '.' < <(
 ))
 page "" "$batch_items" >"$FIX/page-first.json"
 run pick --json || fail "pick of batches failed: $(cat "$work/err")"
-[ "$(json 'map(.number)')" = "[41,42,43,44,45,46,47,48,49,50]" ] || fail "batches change the order: $(cat "$work/out")"
-[ "$(json 'map(.batch)')" = "[[41,42,46],[41,42,46],null,null,null,[41,42,46],null,[48,49],[48,49],null]" ] ||
+[ "$(json 'map(.number)')" = "[43,41,42,44,45,46,47,48,49,50]" ] || fail "batches change the order: $(cat "$work/out")"
+[ "$(json 'map(.batch)')" = "[null,[41,42,46],[41,42,46],null,null,[41,42,46],null,[48,49],[48,49],null]" ] ||
   fail "batches: $(json 'map({number, batch})')"
-[ "$(json '.[0].paths')" = '["src/a/**","docs/x.md"]' ] || fail "paths not listed: $(json '.[0].paths')"
+[ "$(json '.[1].paths')" = '["src/a/**","docs/x.md"]' ] || fail "paths not listed: $(json '.[1].paths')"
 [ "$(json '.[4].paths')" = '[]' ] || fail "a ticket without Paths lists some: $(json '.[4].paths')"
 run pick || fail "pick of batches failed: $(cat "$work/err")"
 grep -q '^#41 P2 later · S · Ticket 41 \[batch #41 #42 #46\]$' "$work/out" || fail "batch not shown in a line: $(cat "$work/out")"
 grep -q '^#43 P2 later · M · Ticket 43$' "$work/out" || fail "an M ticket shown as batched: $(cat "$work/out")"
 grep -q '^#45 .*batch' "$work/out" && fail "a ticket without Paths is batched: $(cat "$work/out")"
-run pick --max 2 --json || fail "pick --max with batches failed: $(cat "$work/err")"
-[ "$(json 'map(.batch)')" = "[[41,42],[41,42]]" ] || fail "--max cuts batches: $(json 'map(.batch)')"
+run pick --max 3 --json || fail "pick --max with batches failed: $(cat "$work/err")"
+[ "$(json 'map(.batch)')" = "[null,[41,42],[41,42]]" ] || fail "--max cuts batches: $(json 'map(.batch)')"
 # limits.prLines caps a batch at prLines / 50 tickets: 100 lines, 2 tickets; under 100 lines, none.
 cp "$repo/.claude/senior-mode.json" "$work/config.keep"
 jq '.limits.prLines = 100' "$work/config.keep" >"$repo/.claude/senior-mode.json"
 run pick --json || fail "pick with limits.prLines 100 failed: $(cat "$work/err")"
-[ "$(json 'map(.batch)')" = "[[41,42],[41,42],null,null,null,null,null,[48,49],[48,49],null]" ] || fail "prLines 100: $(json 'map({number, batch})')"
+[ "$(json 'map(.batch)')" = "[null,[41,42],[41,42],null,null,null,null,[48,49],[48,49],null]" ] || fail "prLines 100: $(json 'map({number, batch})')"
 jq '.limits.prLines = 99' "$work/config.keep" >"$repo/.claude/senior-mode.json"
 run pick --json || fail "pick with limits.prLines 99 failed: $(cat "$work/err")"
 [ "$(json 'map(.batch) | unique')" = "[null]" ] || fail "prLines 99 still batches: $(json 'map(.batch)')"
@@ -312,7 +398,7 @@ hier=$(jq -sc '.' < <(
 jq -c --argjson n "$hier" '.data.node.items.nodes = $n' "$FIX/page-first.keep" >"$FIX/page-first.json"
 run pick --json || fail "pick with parents failed: $(cat "$work/err")"
 base=$(json 'map(.number)')
-[ "$base" = "[11,16,10,12,40,41]" ] || fail "pick changed with hierarchy.enforce off: $base"
+[ "$base" = "[11,16,12,10,40,41]" ] || fail "pick changed with hierarchy.enforce off: $base"
 run status --json --since 7d || fail "status --json with orphans failed: $(cat "$work/err")"
 [ "$(json '[.orphans[].number] | sort')" = "[16,40]" ] || fail "status orphans: $(json '.orphans')"
 json '.orphans[] | select(.number == 16) | .why' | grep -q 'v2.0' || fail "the orphan #16 does not name its milestone: $(json '.orphans')"
@@ -322,7 +408,7 @@ grep -qE '^Orphans \(2\)' "$work/out" || fail "plain status does not warn about 
 grep -qF "#40 Ticket 40: no parent epic" "$work/out" || fail "plain status lacks #40: $(cat "$work/out")"
 jq '.hierarchy = {enforce: true}' "$work/config.hier" >"$repo/.claude/senior-mode.json"
 run pick --json || fail "pick with hierarchy.enforce failed: $(cat "$work/err")"
-[ "$(json 'map(.number)')" = "[11,10,12,41]" ] || fail "pick with hierarchy.enforce: $(json 'map(.number)')"
+[ "$(json 'map(.number)')" = "[11,12,10,41]" ] || fail "pick with hierarchy.enforce: $(json 'map(.number)')"
 run pick || fail "plain pick with hierarchy.enforce failed"
 grep -qE '^#(16|40) ' "$work/out" && fail "plain pick returns an orphan: $(cat "$work/out")"
 jq '.hierarchy = {enforce: true, exempt: ["chore"]}' "$work/config.hier" >"$repo/.claude/senior-mode.json"

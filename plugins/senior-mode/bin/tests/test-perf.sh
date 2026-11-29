@@ -437,14 +437,20 @@ web_build "/:20000" "/blog:25000"
 wconfig "$(jq -c '.performance.bundle.budgets = {"/blog": "25kB"}' <<<"$web_config")"
 run || fail "a route under its budget is stale or fails: $(cat "$work/out")"
 
-# A route smaller than its baseline is `baseline stale` until `check --update-baseline` lowers it, and the update never raises an entry.
+# A route smaller than its baseline within the tolerance is not stale (a build is not byte-for-byte reproducible).
 wbranch
-web_build "/:20000" "/blog:25000"
-run && fail "a route smaller than its baseline passes: $(cat "$work/out")"
+web_build "/:20000" "/blog:27000"
+run || fail "a route 3 kB under its baseline is stale or fails: $(cat "$work/out")"
+
+# A route smaller than its baseline by more than the tolerance is `baseline stale` until `check --update-baseline` lowers it, and the
+# update never raises an entry.
+wbranch
+web_build "/:20000" "/blog:22000"
+run && fail "a route 8 kB under its baseline passes: $(cat "$work/out")"
 grep -q "baseline stale: run senior-mode check --update-baseline" "$work/out" || fail "baseline stale not reported: $(cat "$work/out")"
-grep -q "bundle /blog: $(size_of /blog 25000) B, the baseline says $b_blog B" "$work/out" || fail "the stale route not named: $(cat "$work/out")"
+grep -q "bundle /blog: $(size_of /blog 22000) B, the baseline says $b_blog B" "$work/out" || fail "the stale route not named: $(cat "$work/out")"
 runu || fail "update-baseline fails on a smaller route: $(cat "$work/out")"
-[ "$(jq '.bundle["/blog"]' "$repo/.claude/ratchet-baseline.json")" = "$(size_of /blog 25000)" ] || fail "the baseline was not lowered: $(cat "$repo/.claude/ratchet-baseline.json")"
+[ "$(jq '.bundle["/blog"]' "$repo/.claude/ratchet-baseline.json")" = "$(size_of /blog 22000)" ] || fail "the baseline was not lowered: $(cat "$repo/.claude/ratchet-baseline.json")"
 run || fail "the check fails after the baseline is lowered: $(cat "$work/out")"
 wbranch
 web_build "/:23000" "/blog:30000"

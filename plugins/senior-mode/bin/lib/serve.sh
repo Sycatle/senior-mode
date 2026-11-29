@@ -64,6 +64,7 @@ serve_poll() {
     SERVE_PRS=$prs
     serve_merged_done "$data" "$prs"
     serve_repair "$data" "$prs"
+    serve_train "$data" "$prs"
     serve_prs "$data" "$prs"
   else
     echo "serve: cannot read the open pull requests; trying again at the next poll" >&2

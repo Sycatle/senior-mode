@@ -392,6 +392,170 @@ serve_daemon_rebase() {
   return 0
 }
 
+# The merge train (spec 327 section 4, ADR 0023, #737): the queueable pull requests stacked on the base branch, checked once on
+# the tip. State is `train` in the serve dir: {id, base, phase building|checking|merging, entries [{pr, ticket, ref, head, sha,
+# tree}], check {state, description}}. The merge of its entries and the isolation of a red tip are the next tickets (#372, #421).
+# Can the pull request $2 (ticket $1, head $3) join a train? It passes run_blocker (a branch behind its base too: the stack
+# rebases it), its base is the base branch, and its ci and review statuses are success on its head, as serve_prs asks of a merge.
+# $4 is the board.
+serve_queueable() {
+  local t=$1 pr=$2 sha=$3 states ci review gate pull reason main=${RUN_BASE#origin/}
+  [ ! -e "$SERVE_DIR/queued-$pr" ] && [ ! -e "$SERVE_DIR/rebased-$pr" ] || return 1
+  states=$(serve_states "$sha") || return 1
+  ci=$(jq -r '.["senior-mode/ci"] // empty' <<<"$states")
+  review=$(jq -r '.["senior-mode/review"] // empty' <<<"$states")
+  gate=$(config_get process.gates.review) || gate=true
+  [ -n "$review" ] || [ "$gate" != false ] || [ "$ci" != success ] || hotfix_item "$4" "$t" || review=success
+  [ "$ci" = success ] && [ "$review" = success ] || return 1
+  pull=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr") || return 1
+  [ "$(jq -r --arg m "$main" '.base.ref // $m' <<<"$pull")" = "$main" ] || return 1
+  reason=$(run_blocker "$pr" "$sha" "$pull")
+  [ -z "$reason" ] || [[ $reason == "it is behind "* ]]
+}
+
+# Is the train $1 still the one to merge? Its base is the head of the base branch ($2), it has gone past building, and each
+# of its entries is an open pull request on the same head, not a draft, not needs-human, on the base branch. $3 is the open
+# pull requests.
+# shellcheck disable=SC2016 # a jq program, not shell
+serve_train_valid() {
+  jq -e --arg base "$2" --arg main "${RUN_BASE#origin/}" --slurpfile o <(printf '%s' "$3") '
+    .base == $base and (.phase | IN("checking", "merging")) and (.entries | length > 0)
+    and all(.entries[]; . as $e | any($o[0][]; .number == $e.pr and .head.sha == $e.head and ((.draft // false) | not)
+      and (.base.ref // $main) == $main and ([.labels[]?.name] | index("needs-human")) == null))' <<<"$1" >/dev/null 2>&1
+}
+
+# The train, at each poll, before the pull requests are looked at one by one. When the queue runs (autonomy.merge and
+# autonomy.train above 1), the train in flight goes on (its check is resumed when it was cut short) unless the base branch
+# moved or an entry changed, then it is formed again; a base branch whose senior-mode/ci is red forms none and holds the
+# launches (main-red). Otherwise no train file is left. $1 is the board, $2 the open pull requests.
+serve_train() {
+  local data=$1 prs=$2 max base train why
+  max=$(serve_int autonomy.train 1)
+  if [ "$RUN_MERGE" != true ] || [ "$max" -le 1 ]; then
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  if ! why=$(serve_probe_main); then
+    serve_hold_set main-red "$why"
+    [ -n "$SERVE_HELD" ] || SERVE_HELD="held, environment problem (main-red): $why"
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  base=$(git rev-parse -q --verify "$RUN_BASE^{commit}") || return 0
+  if train=$(state_json "$SERVE_DIR/train"); then
+    if serve_train_valid "$train" "$base" "$prs"; then
+      [ "$(jq -r .phase <<<"$train")" != checking ] || serve_train_check "$train"
+      return 0
+    fi
+    rm -f "$SERVE_DIR/train"
+  fi
+  serve_train_form "$data" "$prs" "$max" "$base"
+}
+
+# Forms the train: up to $3 queueable pull requests in `pick` order, rebased one on the other with `git rebase --onto` in a
+# detached worktree of the base branch's head $4 (entry 1 on it, entry 2 on entry 1...). An entry that conflicts leaves the
+# train and serve_conflict starts for it; the others go on. Then the tip is checked (serve_train_check). $1 is the board, $2 the
+# open pull requests.
+serve_train_form() {
+  local data=$1 prs=$2 max=$3 base=$4 id wt tip mb t pr sha ref title tree e train n=0 entries='[]'
+  local -a picked=() clashed=() ident=()
+  while IFS=$'\t' read -r t pr sha ref title; do
+    [ "$n" -lt "$max" ] || break
+    [ "$SERVE_TERM" = false ] || return 0
+    serve_busy "$t" && continue
+    serve_queueable "$t" "$pr" "$sha" "$data" || continue
+    RUN_TITLE[$t]=$title
+    picked+=("$t"$'\t'"$pr"$'\t'"$sha"$'\t'"$ref")
+    n=$((n + 1))
+  done < <(serve_candidates "$data" "$prs")
+  if [ "$n" -eq 0 ]; then
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  id=${base:0:7}-$(serve_now)
+  jq -nc --arg id "$id" --arg base "$base" '{id: $id, base: $base, phase: "building", entries: [], check: null}' | state_write "$SERVE_DIR/train"
+  find "$SERVE_DIR" -maxdepth 1 -name 'train-check-*' -mtime +7 -delete 2>/dev/null || true
+  git_bound fetch -q origin 2>/dev/null || true
+  wt=$(worktree_path "$RUN_ROOT" train)
+  git worktree remove --force "$wt" 2>/dev/null || true
+  if ! git worktree add -q --detach "$wt" "$base" 2>/dev/null; then
+    echo "serve: could not open a worktree of $RUN_BASE to build the train" >&2
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  [ -n "$(git config user.name)" ] || ident=(-c user.name=senior-mode -c user.email=senior-mode@users.noreply.github.com)
+  tip=$base
+  for e in "${picked[@]}"; do
+    IFS=$'\t' read -r t pr sha ref <<<"$e"
+    mb=$(git merge-base "$RUN_BASE" "$sha" 2>/dev/null) || mb=""
+    if [ -n "$mb" ] && git -C "$wt" "${ident[@]}" -c core.hooksPath=/dev/null rebase -q --onto "$tip" "$mb" "$sha" >/dev/null 2>&1; then
+      tip=$(git -C "$wt" rev-parse HEAD)
+      tree=$(git -C "$wt" rev-parse 'HEAD^{tree}')
+      entries=$(jq -c --argjson pr "$pr" --argjson t "$t" --arg ref "$ref" --arg head "$sha" --arg sha "$tip" --arg tree "$tree" \
+        '. + [{pr: $pr, ticket: $t, ref: $ref, head: $head, sha: $sha, tree: $tree}]' <<<"$entries")
+    else
+      git -C "$wt" rebase --abort 2>/dev/null || true
+      git -C "$wt" checkout -q --detach "$tip" 2>/dev/null || true
+      clashed+=("$e")
+    fi
+  done
+  git worktree remove --force "$wt" 2>/dev/null || true
+  for e in "${clashed[@]}"; do
+    IFS=$'\t' read -r t pr sha ref <<<"$e"
+    echo "#$t: pull request #$pr conflicts in the train on $RUN_BASE and leaves it"
+    serve_conflict "$t" "$pr" "$ref" || true
+  done
+  if [ "$entries" = '[]' ]; then
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  train=$(jq -nc --arg id "$id" --arg base "$base" --argjson e "$entries" '{id: $id, base: $base, phase: "checking", entries: $e, check: null}')
+  printf '%s\n' "$train" | state_write "$SERVE_DIR/train"
+  serve_train_check "$train"
+}
+
+# Checks the tip of the train $1, once: a tree that was checked (`train-check-<tree>`, whatever its result) runs no check; else
+# `check` runs in a detached worktree of the tip, under a slot, which needs a free one of autonomy.parallel (it waits for the
+# next poll otherwise). A green tip moves the train to merging; a red one drops it, its pull requests go on one at a time.
+serve_train_check() {
+  local train=$1 tip tree wt log="$SERVE_DIR/train.check.log" res state desc rc=0 pulls cached=true
+  tip=$(jq -r '.entries[-1].sha' <<<"$train")
+  tree=$(jq -r '.entries[-1].tree' <<<"$train")
+  if ! res=$(state_json "$SERVE_DIR/train-check-$tree"); then
+    cached=false
+    if [ "${#running[@]}" -ge "$SERVE_PARALLEL" ]; then
+      echo "serve: the train waits for a free slot to check its tip"
+      return 0
+    fi
+    wt=$(worktree_path "$RUN_ROOT" train)
+    git worktree remove --force "$wt" 2>/dev/null || true
+    if ! git worktree add -q --detach "$wt" "$tip" 2>/dev/null; then
+      echo "serve: could not open a worktree of the train's tip ${tip:0:7} to check it; the train is formed again" >&2
+      rm -f "$SERVE_DIR/train"
+      return 0
+    fi
+    serve_install "$wt" >"$log" 2>&1 || true
+    (cd "$wt" && "$SELF" slot -- "$SELF" check) >>"$log" 2>&1 || rc=$?
+    state=$(cd "$wt" && sed -n 1p "$(check_record "$tip")" 2>/dev/null) || state=""
+    desc=$(cd "$wt" && sed -n 2p "$(check_record "$tip")" 2>/dev/null) || desc=""
+    git worktree remove --force "$wt" 2>/dev/null || true
+    [ "$state" = success ] || state=failure
+    [ -n "$desc" ] || desc="check exited $rc (log $log)"
+    res=$(jq -nc --arg s "$state" --arg d "$desc" '{state: $s, description: $d}')
+    printf '%s\n' "$res" | state_write "$SERVE_DIR/train-check-$tree"
+  fi
+  state=$(jq -r .state <<<"$res")
+  desc=$(jq -r .description <<<"$res")
+  if [ "$state" != success ]; then
+    pulls=$(jq -r '[.entries[] | "#\(.pr)"] | join(", ")' <<<"$train")
+    echo "serve: the train of $pulls fails its check on the tip (${tip:0:7}): $desc; its pull requests go on one at a time" >&2
+    rm -f "$SERVE_DIR/train"
+    return 0
+  fi
+  jq -c --argjson c "$res" '.phase = "merging" | .check = $c' <<<"$train" | state_write "$SERVE_DIR/train"
+  echo "serve: train $(jq -r .id <<<"$train"): $(jq '.entries | length' <<<"$train") pull request(s) stacked on $RUN_BASE, the tip ${tip:0:7} passes its check$([ "$cached" = false ] || echo ' (tree already checked)')"
+}
+
 # The review of an approved pull request $2 (ticket $1, head $3, branch $4): merged by the integrator pass. Returns
 # 0 when it acted (merged, queued, rebased, a conflict session started), so that a poll merges at most one.
 serve_merge() {

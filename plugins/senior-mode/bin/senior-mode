@@ -103,6 +103,8 @@ done
 . "$LIB/clean.sh"
 # shellcheck source=lib/run.sh
 . "$LIB/run.sh"
+# shellcheck source=lib/decide.sh
+. "$LIB/decide.sh"
 # shellcheck source=lib/prompts.sh
 . "$LIB/prompts.sh"
 # shellcheck source=lib/schedule.sh

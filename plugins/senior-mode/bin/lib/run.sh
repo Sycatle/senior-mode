@@ -1138,15 +1138,21 @@ run_finish() {
 # that is its own secret stays out of the tracked config, #522) else notify.webhook, gets a JSON POST
 # {event, repo, number, url, reason}. Never fatal: what cannot be sent is said on stderr, without the URL.
 # Under serve a needs-human event is a question: it is queued, and serve_questions sends the queue as one POST (#308).
+# `--option key=label` (up to 5) and `--recommended key` make it a question with options: the comment ends with the marker
+# of decide_block, and nothing is posted when they are refused (decide.sh).
 notify() {
-  local event=$1 n=$2 reason=$3 mention url=""
+  local event=$1 n=$2 reason=$3 mention url="" block=""
+  shift 3
+  if [ $# -gt 0 ]; then block=$(decide_block "$n" "$@") || return 1; fi
   mention=$(config_get notify.mention)
   mention=${mention:-${RUN_SLUG%%/*}}
   if [ -n "$n" ]; then
     url="https://github.com/$RUN_SLUG/issues/$n"
     gh_retry api "repos/$RUN_SLUG/issues/$n/labels" -f 'labels[]=needs-human' >/dev/null ||
       echo "#$n: could not label it needs-human" >&2
-    gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="@${mention#@} this needs a human ($event): $reason" >/dev/null ||
+    gh_bound api "repos/$RUN_SLUG/issues/$n/comments" -f body="@${mention#@} this needs a human ($event): $reason${block:+
+
+$block}" >/dev/null ||
       echo "#$n: could not mention $mention" >&2
   fi
   if [ "$event" = needs-human ] && [ -n "$n" ] && [ -n "${SERVE_DIR:-}" ]; then
@@ -1163,7 +1169,7 @@ notify_post() {
   local hook
   hook=${SENIOR_MODE_NOTIFY_WEBHOOK:-$(config_get notify.webhook)}
   [ -z "$hook" ] || curl -fsS -m 10 -X POST -H 'Content-Type: application/json' "$hook" -d "$(jq -nc --arg e "$1" \
-    --arg r "$RUN_SLUG" --arg n "$2" --arg u "$3" --arg why "$4" --argjson x "${5:-{\}}" '{event: $e, repo: $r,
+    --arg r "$RUN_SLUG" --arg n "$2" --arg u "$3" --arg why "$(notify_plain "$4")" --argjson x "${5:-{\}}" '{event: $e, repo: $r,
     number: (if $n == "" then null else ($n | tonumber) end), url: (if $u == "" then null else $u end), reason: $why} + $x')" >/dev/null ||
     echo "notify: the webhook did not answer ($1)" >&2
 }

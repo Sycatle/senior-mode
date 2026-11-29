@@ -7,6 +7,7 @@ DEFAULTS='{
   "stuck": { "tokens": { "S": 5000000, "M": 10000000, "L": 20000000 } },
   "sandbox": { "mode": "auto", "runtime": "auto", "image": "", "credentialFile": "~/.config/senior-mode/credentials.env", "memory": "4g", "cpus": "2", "pids": 512 },
   "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60 },
+  "decision": { "ttl": "168h" },
   "agent": { "command": "claude" },
   "commit": { "coAuthor": true },
   "release": { "summary": true, "summaryLanguage": "en" },

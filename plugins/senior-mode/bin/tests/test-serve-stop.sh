@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: how it stops and holds. The circuit breaker, TERM and the grace, the systemd unit, a hanging gh, the watchdog,
 # the ends that wait for a person. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=3
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # F: the circuit breaker pauses and does not exit; the cooldown or --resume lifts it.
 config '{"parallel": 3, "maxConsecutiveFailures": 2, "escalate": false}' '{"breakerCooldown": 100}'
 board 40 41
@@ -138,6 +140,8 @@ started 64 && fail "Y2: a ticket started in a poll where gh did not answer: $(ca
 once || fail "Y2: serve failed on the next poll: $(cat "$work/out")"
 started 64 || fail "Y2: the next poll did not launch #64: $(cat "$work/out")"
 
+fi
+if want 2; then
 # AC: the breaker counts ticket failures only; its pause is min(serve.breakerMax, serve.breakerCooldown * 2^(trips-1)),
 # 15, 30, 60, 120 then 240 minutes by default, and the trips start again after 24 hours without one (#377).
 config '{"parallel": 1, "maxConsecutiveFailures": 1, "escalate": false}' '{"breakerCooldown": 100, "breakerMax": 350}'
@@ -194,6 +198,8 @@ once || fail "AF1: serve failed with gh back: $(cat "$work/out")"
 started 100 || fail "AF1: the next poll did not launch #100: $(cat "$work/out")"
 
 
+fi
+if want 3; then
 # AG: the watchdog (#384, spec 373 section 4). The minutes are seconds here (SENIOR_MODE_TIMEOUT_UNIT=1: the time unit of the delays); no wall-clock budget is asserted. A session on which
 # nothing moves is stopped; the first stop is an interruption (the ticket goes back to Ready, resumes after the backoff, no
 # failure counted), the second is needs-human. A session that works is left alone. What an ended session left behind is
@@ -293,6 +299,7 @@ fresh
 SENIOR_MODE_NOW=1800000000 once || fail "BR: serve failed: $(cat "$work/out")"
 [ "$(sed -n 1p "$state/paused" 2>/dev/null)" = 1800000100 ] || fail "BR: two outgrown tickets did not trip the breaker: $(cat "$work/out")"
 rm -f "$state/paused" "$state/breaker"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve stop: all cases pass"
 exit "$failures"

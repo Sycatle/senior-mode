@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: the review of the pull requests. The reviewer role, the fix rounds, best-of-N, the test-author and the red
 # tests, the usage limit on the reviewers, the reviewer model, the second review. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=2
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # S: In review with CI success and no review status: a reviewer session on Opus, role reviewer, in a worktree of
 # the head that is gone afterwards. Nothing starts without CI success, with a review status, or with needs-human.
 config '{}'
@@ -169,6 +171,8 @@ grep -q '^app-63 sonnet run=1 role=test-author$' "$CLAUDE_LOG" && fail "U: the r
 grep -q '^app-63 sonnet run=1 role=ticket$' "$CLAUDE_LOG" || fail "U: no ticket session"
 config '{}'
 
+fi
+if want 2; then
 # UP: an M ticket outside the protected zones needs no plan (#826, the zone case is in test-run PL), nor does an S ticket.
 config '{"parallel": 2, "escalate": false}'
 boardx "66:Ready:M:P1 next" "67:Ready:S:P1 next"
@@ -378,6 +382,7 @@ rm -f "$state/rereview-"*
 st "$sha91" "senior-mode/ci success" "senior-mode/review failure 1700000000"
 once || fail "BP: serve failed: $(cat "$work/out")"
 grep -q '^app-review-91' "$CLAUDE_LOG" && fail "BP: a failed review of a needs-human pull request was reviewed again"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve review: all cases pass"
 exit "$failures"

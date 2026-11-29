@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: the sessions that end on a transient error. The backoff, the launch backoff after startup deaths, the API
 # errors with no exit code. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=2
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # AA: a session that ends on a transient error (#377, #334) is resumed on the same model after a backoff, with no
 # failure counted, no escalation, no needs-human and no launch against sessionsPerHour; nothing else starts meanwhile.
 config '{"maxConsecutiveFailures": 1}'
@@ -74,6 +76,8 @@ done
 SENIOR_MODE_NOW=1800000901 once || fail "AA: serve failed: $(cat "$work/out")"
 grep -q '"event":"recovered"' "$CURL_LOG" || fail "AA: no recovered alert once the API answers: $(cat "$CURL_LOG")"
 outcome_of 70 delivered AA
+fi
+if want 2; then
 # AD: a session that ends on an API error with no exit code (#819) is a transient failure, relaunched once; the same end
 # twice in a row gives needs-human with both log tails; a batch is treated as one session, not failed one by one.
 apierr='Error: No messages returned from query'
@@ -150,6 +154,7 @@ fresh
 SENIOR_MODE_NOW=1800000000 once || fail "AA: serve failed: $(cat "$work/out")"
 [ "$(cat "$state/80.transient" 2>/dev/null)" = 1 ] || fail "AA: a session with no output at startup is not a transient end: $(cat "$work/out")"
 { [ ! -e "$state/80.json" ] && ! grep -q 'issues/80/' "$GH_LOG"; } || fail "AA: a session with no output at startup counted as a failure"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve transient: all cases pass"
 exit "$failures"

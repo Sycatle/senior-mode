@@ -2,9 +2,11 @@
 # Tests for `senior-mode serve`: the launch limits. Free slots and pick order, the retry on Opus, sessions and tickets per hour, memory and
 # load, the usage limit, batches by Paths, the options, the ticket prompt, the maintenance budget. Offline, with the stubs of lib/serve-fixture.sh.
 # shellcheck disable=SC2016,SC2119 # jq programs and stub bodies, not expanded here; board with no argument
+groups=3
 # shellcheck source=plugins/senior-mode/bin/tests/lib/serve-fixture.sh
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
+if want 1; then
 # A: Ready tickets, free slots: one session per ticket, in pick order, outcomes recorded under serve/, state tidy.
 config '{"parallel": 2}'
 board 10 11 12
@@ -109,6 +111,8 @@ grep -q 'load average 9999' "$work/out" || fail "D: load wait not said: $(cat "$
 SENIOR_MODE_LOADAVG=0 once || fail "D: serve failed: $(cat "$work/out")"
 started 25 || fail "D: not launched with room: $(cat "$work/out")"
 
+fi
+if want 2; then
 # E: the usage limit. The reset time is in the message: nothing launches before it, the ticket goes back to Ready
 # without a failure, and nothing is retried on Opus.
 config '{}'
@@ -164,6 +168,8 @@ SENIOR_MODE_NOW=1800000000 once || fail "E: serve failed: $(cat "$work/out")"
 started 32 || fail "E: #32 not started after the last wait: $(cat "$work/out")"
 [ ! -e "$state/limit-streak" ] || fail "E: the streak outlived a session that ran"
 
+fi
+if want 3; then
 # J: Ready S tickets whose Paths overlap are one session and one slot (#263); what runs next to it overlaps nothing.
 saved_fields=$fields
 fields=$(jq '. + {Paths: {id: "F_PA"}}' <<<"$fields")
@@ -307,6 +313,7 @@ boardx "31:Ready:S:P1 next" "32:Ready:S:P1 next" "33:Ready:S:P1 next" "40:Ready:
 fresh
 once || fail "MB: serve failed: $(cat "$work/out")"
 [ "$(mb_started 31 32 33 40 41)" = "31 32 40 41" ] || fail "MB: share 0.5 of 4 slots keeps two for gardening: $(mb_started 31 32 33 40 41)"
+fi
 
 [ "$failures" -eq 0 ] && echo "serve launch: all cases pass"
 exit "$failures"

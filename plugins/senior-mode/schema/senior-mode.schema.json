@@ -73,6 +73,7 @@
             "threshold": { "type": "number", "minimum": 0, "description": "Percent a benchmark may be slower than on the base branch before tier 3 fails it (default 10)." }
           }
         },
+        "handlers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs of the files that serve requests (routes, handlers, API, server); the `blocking-in-handler` rule of the `perf` pack reads only those (default: the routes, handlers, api and server folders, and `route.*` files for node). An empty list turns it off." },
         "migrations": {
           "type": "object",
           "additionalProperties": false,

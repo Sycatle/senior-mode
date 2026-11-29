@@ -15,7 +15,7 @@ RULES_SKIP_EXT=" md mdx txt json lock yaml yml svg "
 # each line it reports, then a tab and a detail for the matchers that have one. R_ADDED holds the numbers of the added lines.
 #  line         a pattern on an added line (R_UNLESS: a pattern that excuses the line)
 #  call         a pattern ending with an opening bracket, then the text up to its closing bracket, across lines: reported
-#               unless that text matches R_UNLESS
+#               unless that text matches R_UNLESS or the line has a `-- #<n>: reason`
 #  comment      R_MIN or more consecutive added comment lines (R_COMMENT) whose text reads as code (R_CODE); R_DOC lines excluded
 #  loop         an added line matching R_PATTERN inside a loop: a statement loop (R_STMT, its header does not count) or an
 #               inline one (R_LOOP: map, forEach, a comprehension); R_STYLE brace follows the brackets, indent the indentation
@@ -48,7 +48,7 @@ END {
         if (done || j >= NR || j - i >= 30) break
         j++; text = line[j]
       }
-      if (unless == "" || args !~ unless) print i
+      if ((unless == "" || args !~ unless) && line[i] !~ "--[[:space:]]+#[0-9]+:[[:space:]]*[^[:space:]]") print i
     }
   } else if (m == "comment") {
     cm = ENVIRON["R_COMMENT"]; code = ENVIRON["R_CODE"]; doc = ENVIRON["R_DOC"]; min = ENVIRON["R_MIN"] + 0; if (min < 1) min = 2
@@ -352,13 +352,14 @@ rules_under() {
 # A tier 3 rule is not run here.
 rules_check() {
   local root cfg packs pack pfile errs="" b mb f line r id why kind tier match rext prod skip fix msg pat unless comment code doc min stmt loop style never
-  local okpaths okkey ext out findings="" warns="" lifted="" tool_hit=0 preset n i sev tf tl tm
+  local okpaths okkey onlypaths onlykey full v ext out findings="" warns="" lifted="" tool_hit=0 preset n i sev tf tl tm
   local needs install tmp report format shared addedjson addedtext="{}" reads
   local -a rules=() recs=() files=() content=()
-  local -A added=() off=() offpaths=() verified=() allow=() allowwhy=() okcfg=() soft=()
+  local -A added=() off=() offpaths=() verified=() allow=() allowwhy=() okcfg=() onlycfg=() soft=()
   local US=$'\x1f'
   root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
-  cfg=$(config_effective | jq -c '.rules // {}') || return 1
+  full=$(config_effective) || return 1
+  cfg=$(jq -c '.rules // {}' <<<"$full")
   preset=$(project_preset "$root")
   packs=$(rules_packs "$root" "$cfg")
   [ -n "$packs" ] || { echo "skipped: no rule packs (rules.packs is empty and the preset names none)"; return 0; }
@@ -386,12 +387,17 @@ rules_check() {
   for r in ${rules[@]+"${rules[@]}"}; do
     recs+=("$(jq -r '[.id, .kind, .tier, (.match // "line"), ((.ext // []) | join(",")), (.prodOnly // false), ((.skip // []) | join("\t")), .fix, (.message // .id),
       (.pattern // ""), (.unless // ""), (.comment // ""), (.code // ""), (.doc // ""), (.min // 2), (.stmt // ""), (.loop // ""), (.style // "brace"), (.never // ""),
-      ((.okPaths // []) | join("\t")), (.okKey // "")] | map(tostring) | join("\u001f")' <<<"$r")")
+      ((.okPaths // []) | join("\t")), (.okKey // ""), ((.onlyPaths // []) | join("\t")), (.onlyKey // "")] | map(tostring) | join("\u001f")' <<<"$r")")
   done
   # A rule may leave the files of `okPaths` alone, which the project replaces with the globs of the config key `okKey`.
   for r in ${recs[@]+"${recs[@]}"}; do
-    IFS="$US" read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ okkey <<<"$r"
+    IFS="$US" read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ okkey _ onlykey <<<"$r"
     [ -z "$okkey" ] || [ -n "${okcfg[$okkey]+x}" ] || okcfg[$okkey]=$(jq -r --arg k "$okkey" '(.[$k] // []) | join("\t")' <<<"$cfg")
+    # `onlyKey` is a path of the whole configuration (`performance.handlers`); a list that is set, even empty, replaces `onlyPaths`.
+    if [ -n "$onlykey" ] && [ -z "${onlycfg[$onlykey]+x}" ]; then
+      v=$(jq -r --arg k "$onlykey" 'getpath($k | split(".")) | if type == "array" then "=" + join("\t") else "" end' <<<"$full")
+      [ -z "$v" ] || onlycfg[$onlykey]=${v:1}
+    fi
   done
   while IFS="$US" read -r id why; do
     off[$id]=$why
@@ -417,7 +423,7 @@ rules_check() {
       fi
     done
     for r in ${recs[@]+"${recs[@]}"}; do
-      IFS="$US" read -r id kind tier match rext prod skip fix msg pat unless comment code doc min stmt loop style never okpaths okkey <<<"$r"
+      IFS="$US" read -r id kind tier match rext prod skip fix msg pat unless comment code doc min stmt loop style never okpaths okkey onlypaths onlykey <<<"$r"
       [ "$kind" = pattern ] && [ "$tier" = 2 ] || continue
       # An off rule is skipped everywhere, or only under its paths.
       if [ -n "${off[$id]:-}" ] && { [ -z "${offpaths[$id]}" ] || rules_under "$f" "${offpaths[$id]}"; }; then continue; fi
@@ -431,6 +437,11 @@ rules_check() {
       if [ -n "$okpaths" ] || [ -n "$okkey" ]; then
         [ -z "$okkey" ] || [ -z "${okcfg[$okkey]}" ] || okpaths=${okcfg[$okkey]}
         ! rules_under "$f" "$okpaths" || continue
+      fi
+      # A rule with `onlyPaths` or `onlyKey` reads only the files under those globs.
+      if [ -n "$onlypaths" ] || [ -n "$onlykey" ]; then
+        [ -z "$onlykey" ] || [ -z "${onlycfg[$onlykey]+x}" ] || onlypaths=${onlycfg[$onlykey]}
+        rules_under "$f" "$onlypaths" || continue
       fi
       out=$(R_MATCH=$match R_ADDED=${added[$f]} R_PATTERN=$pat R_UNLESS=$unless R_COMMENT=$comment R_CODE=$code R_DOC=$doc R_MIN=$min \
         R_STMT=$stmt R_LOOP=$loop R_STYLE=$style R_NEVER=$never awk "$RULES_AWK" "$root/$f")

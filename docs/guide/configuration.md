@@ -41,6 +41,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `performance.queries.helper` | set by `setup repo` | Path of the [query-count helper](#query-count-helper) of the project's ORM; a path you set is kept |
 | `performance.migrations.linter`, `performance.migrations.paths` | none, `django-migration-linter` for Django; SQL or Django migrations | The linter `check` runs on [the migrations a branch adds or changes](#checks), `squawk` or `django-migration-linter`, and the globs that say which files are migrations |
 | `performance.bench.command`, `performance.bench.threshold` | none, `10` | The benchmark command: a [hot path](#checks) of a spec must name a benchmark, and the lookup of `check` reports `bench: not measured` without it; it writes a JSON object of benchmark name to median to the file `{out}` stands for, or prints it, and the percent a benchmark may be slower than on the base before [tier 3](#checks) fails it |
+| `performance.handlers` | the routes, handlers, api and server folders | Globs of the files that serve requests: the `blocking-in-handler` rule of the [`perf` pack](#code-rules) fails on a blocking call added under them; an empty list turns the rule off |
 | `checks` | from `commands` | The check list: `{ "name", "run" }` entries, run in order; an optional `"changed"` is the command `check --changed` runs on the changed files only, see [Changed checks](#changed-checks); an optional `"tier"` (2, the default, or 3) says [when it runs](#checks); an optional `"fix"` is the command that fixes what the check reports, printed as `fix: <command>` under a failure; an optional `"inputs"` (globs) turns on the [cache](#checks) of its successes; an optional `"since"` (`YYYY-MM-DD`) makes a failure [only warn](#checks) for `check.warnDays` days; an optional `"paths"` (globs) limits it, in `check --changed`, to the diffs that touch them, see [Changed checks](#changed-checks) |
 | `check.warnDays` | `14` | Days a check with a `since` only warns when it fails before it blocks; the first day after the period it blocks |
 | `check.edit` | none | Tier 1 fixers, such as `["pnpm prettier --write {file}", "pnpm eslint --fix {file}"]`: after each `Edit`, `Write` or `MultiEdit`, the `edit-fix` hook runs them on the edited file, `{file}` standing for its quoted path, see [Checks](#checks) |
@@ -819,6 +820,13 @@ added inside a loop body (`for`, `while`, `forEach`, `map`, a list comprehension
 use a set-based query", naming file and line. The call outside a loop, a loop that only computes, a migration, a seed, a fixture
 and a test file are left alone, and `-- #<issue>: <reason>` on the call lifts the line. The loop is read from the brackets
 (or the indentation in Python), a heuristic: `senior-mode: allow io-in-loop -- #<issue>: <reason>` on the line above is the way out.
+
+The `perf` pack also holds three rules for the reads and the calls that stall a service (since 2026-11-29, they warn for `check.warnDays` days first). `select-star`
+fails on an added `SELECT *` (any case, any language, `.sql` files included), and `unbounded-find-many` on a Prisma `findMany(` whose arguments, read
+across lines, have no `take`; both name file and line. `blocking-in-handler` fails on a synchronous blocking call added in a file under
+`performance.handlers`: `readFileSync` and `execSync` in JavaScript and TypeScript, `time.sleep` and `requests.` inside an `async def`, `std::thread::sleep` and
+`std::fs` inside an `async fn`; a blocking call outside those files is left alone. A migration, a seed, a fixture and a test file are never read, and
+`-- #<issue>: <reason>` on the line (or `senior-mode: allow <rule-id> -- #<issue>: <reason>` on the line above) lifts a finding.
 
 The `duplication` pack (opt-in, `"rules": { "packs": ["node", "duplication"] }`, because it needs jscpd on the machine) runs `duplication` (the tool [jscpd](https://github.com/kucherenko/jscpd), 10 lines or 50 tokens, the
 rule of three): a block the diff adds with one existing copy is a warning, `duplication: 2nd copy of <file>:<line>`; with two or more

@@ -107,6 +107,152 @@
       "message": "a database, HTTP or file call inside a loop",
       "fix": "batch it or use a set-based query (or -- #<issue>: <reason> on the call)",
       "loop": "\\.(map|for_each|filter_map|flat_map)\\("
+    },
+    {
+      "id": "select-star",
+      "since": "2026-11-29",
+      "tier": 2,
+      "kind": "pattern",
+      "prodOnly": true,
+      "skip": [
+        "**/migrations/**",
+        "**/migrate/**",
+        "**/seeds/**",
+        "**/seed/**",
+        "**/seed.*",
+        "**/fixtures/**"
+      ],
+      "pattern": "(^|[^[:alnum:]_])[Ss][Ee][Ll][Ee][Cc][Tt][[:space:]]+\\*",
+      "unless": "--[[:space:]]+#[0-9]+:[[:space:]]*[^[:space:]]",
+      "message": "SELECT * reads every column",
+      "fix": "name the columns (or -- #<issue>: <reason> on the line)"
+    },
+    {
+      "id": "unbounded-find-many",
+      "since": "2026-11-29",
+      "tier": 2,
+      "kind": "pattern",
+      "match": "call",
+      "ext": [
+        "ts",
+        "tsx",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs"
+      ],
+      "prodOnly": true,
+      "skip": [
+        "**/migrations/**",
+        "**/migrate/**",
+        "**/seeds/**",
+        "**/seed/**",
+        "**/seed.*",
+        "**/fixtures/**"
+      ],
+      "pattern": "\\.findMany\\(",
+      "unless": "(^|[^[:alnum:]_])take([^[:alnum:]_]|$)",
+      "message": "findMany with no take reads every row",
+      "fix": "pass take (and paginate), or -- #<issue>: <reason> on the call"
+    },
+    {
+      "id": "blocking-in-handler",
+      "since": "2026-11-29",
+      "tier": 2,
+      "kind": "pattern",
+      "ext": [
+        "ts",
+        "tsx",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs"
+      ],
+      "prodOnly": true,
+      "skip": [
+        "**/migrations/**",
+        "**/migrate/**",
+        "**/seeds/**",
+        "**/seed/**",
+        "**/seed.*",
+        "**/fixtures/**"
+      ],
+      "onlyPaths": [
+        "**/routes/**",
+        "**/handlers/**",
+        "**/api/**",
+        "**/server/**",
+        "**/route.*"
+      ],
+      "onlyKey": "performance.handlers",
+      "pattern": "(^|[^[:alnum:]_])(readFileSync|execSync)\\(",
+      "unless": "--[[:space:]]+#[0-9]+:[[:space:]]*[^[:space:]]",
+      "message": "a synchronous blocking call in a handler",
+      "fix": "use the async form, or move it out of the handler (or -- #<issue>: <reason> on the call)"
+    },
+    {
+      "id": "blocking-in-handler",
+      "since": "2026-11-29",
+      "tier": 2,
+      "kind": "pattern",
+      "match": "loop",
+      "ext": [
+        "py"
+      ],
+      "prodOnly": true,
+      "skip": [
+        "**/migrations/**",
+        "**/migrate/**",
+        "**/seeds/**",
+        "**/seed/**",
+        "**/seed.*",
+        "**/fixtures/**"
+      ],
+      "onlyPaths": [
+        "**/routes/**",
+        "**/handlers/**",
+        "**/api/**",
+        "**/server/**"
+      ],
+      "onlyKey": "performance.handlers",
+      "pattern": "(^|[^[:alnum:]_])time\\.sleep\\(|(^|[^[:alnum:]_.])requests\\.[a-z]+\\(",
+      "stmt": "^[[:space:]]*async[[:space:]]+def[[:space:]].*:[[:space:]]*$",
+      "style": "indent",
+      "unless": "--[[:space:]]+#[0-9]+:[[:space:]]*[^[:space:]]",
+      "message": "a synchronous blocking call in an async handler",
+      "fix": "use the async form, or move it out of the handler (or -- #<issue>: <reason> on the call)"
+    },
+    {
+      "id": "blocking-in-handler",
+      "since": "2026-11-29",
+      "tier": 2,
+      "kind": "pattern",
+      "match": "loop",
+      "ext": [
+        "rs"
+      ],
+      "prodOnly": true,
+      "skip": [
+        "**/migrations/**",
+        "**/migrate/**",
+        "**/seeds/**",
+        "**/seed/**",
+        "**/seed.*",
+        "**/fixtures/**"
+      ],
+      "onlyPaths": [
+        "**/routes/**",
+        "**/handlers/**",
+        "**/api/**",
+        "**/server/**"
+      ],
+      "onlyKey": "performance.handlers",
+      "pattern": "std::thread::sleep\\(|std::fs::[a-z_]+\\(",
+      "stmt": "^[[:space:]]*(pub(\\([^)]*\\))?[[:space:]]+)?async[[:space:]]+fn[[:space:]]",
+      "style": "brace",
+      "unless": "--[[:space:]]+#[0-9]+:[[:space:]]*[^[:space:]]",
+      "message": "a synchronous blocking call in an async handler",
+      "fix": "use the async form, or move it out of the handler (or -- #<issue>: <reason> on the call)"
     }
   ]
 }

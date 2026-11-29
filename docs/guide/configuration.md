@@ -903,7 +903,8 @@ The baseline may also hold a `bundle` section, `{ "/": 88213, "/blog": 142500 }`
 (or `performance.bundle.budgets` names a route), the `ratchet` step reads the sizes from the build and compares them with the baseline:
 
 - `performance.bundle.command` says where the sizes come from. `next-build` (the default of a Next.js project) runs `commands.build` and reads
-  `.next/app-build-manifest.json` and `.next/build-manifest.json`: the JavaScript files of each page (of `_app` too, for the pages router),
+  `.next/app-build-manifest.json` and `.next/build-manifest.json`; a `.next` newer than every file of the tree (your `build` check
+  just made it) is read without building again. The JavaScript files of each page (of `_app` too, for the pages router),
   gzipped, summed per route. Any other command prints a [size-limit](https://github.com/ai/size-limit) JSON report,
   `[{ "name": "/blog", "size": 142500, "modules": [{ "name": "chart.js", "size": 9000 }] }]` (`modules` is optional).
 - A route **larger** than its baseline by more than `performance.bundle.tolerance` (default `5kB`) fails, naming the route, both sizes and, when

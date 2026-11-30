@@ -721,12 +721,13 @@
     "org": {
       "type": "object",
       "additionalProperties": false,
-      "description": "The organization layer (#400): read from the repository and local layers only, never from the organization itself.",
+      "description": "The organization layer (#400, #735): read from the repository and local layers only, never from the organization itself.",
       "properties": {
         "inherit": { "type": "boolean", "description": "false turns off the read of the organization layer (default true)." },
         "repo": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$", "description": "Repository of the owner that holds the organization layer (default .github)." },
         "path": { "type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$", "description": "Directory of that repository that holds it (default senior-mode)." },
-        "ref": { "type": "string", "pattern": "^[A-Za-z0-9._/-]*$", "description": "Branch, tag or commit of the organization layer to read, to pin it; empty reads the default branch." }
+        "ref": { "type": "string", "pattern": "^[A-Za-z0-9._/-]*$", "description": "Branch, tag or commit of the organization layer to read, to pin it; empty reads the default branch." },
+        "allowExec": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "The keys that run a command or contact a URL (commands, checks, agent.command, slot, slotUp, slotDown, notify.webhook) that this repository accepts from the organization layer; any other is ignored when the organization sets it. Default []." }
       }
     }
   }

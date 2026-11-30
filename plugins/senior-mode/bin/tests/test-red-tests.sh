@@ -153,7 +153,7 @@ jg switch -c feat/11-pay
 # The brief of the test-author and the sentence of the implementer's prompt, as the prompts of run and serve build them.
 jprompt() { # brief|readonly
   (cd "$jrepo" && PATH="$work/stub:$PATH" GH_PATHS="${paths-src/pay/**}" SELF="$cli" LIB="$(dirname "$cli")/lib" bash -c \
-    'usage() { :; }; for m in common board context journeys skeleton prompts; do . "$LIB/$m.sh"; done; skeleton_journeys_prompt 11 "$1"' _ "$1" 2>"$work/err")
+    'usage() { :; }; for m in common board product context journeys skeleton prompts; do . "$LIB/$m.sh"; done; skeleton_journeys_prompt 11 "$1"' _ "$1" 2>"$work/err")
 }
 brief=$(jprompt brief)
 grep -q 'J1 "A buyer pays an invoice" (spec 9), test file e2e/pay.spec.ts, missing: write it' <<<"$brief" || fail "J: the brief does not list J1: $brief"

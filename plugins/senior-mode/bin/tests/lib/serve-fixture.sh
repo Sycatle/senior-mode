@@ -142,6 +142,8 @@ esac
 STUB
 cat >"$work/stub/claude" <<'STUB'
 #!/usr/bin/env bash
+# `claude auth status` (serve's health probe before a launch) is no session: it answers and logs nothing.
+[ "${1:-}" != auth ] || exit 0
 args=("$@")
 for ((i = 0; i < $#; i++)); do [ "${args[i]}" != --model ] || model=${args[i + 1]}; done
 tag=$(basename "$PWD")

@@ -16,8 +16,10 @@ repo="$work/repo"
 git init -q -b main "$repo"
 git -C "$repo" remote add origin https://github.com/acme/shop.git
 cd "$repo" || exit 1
+# shellcheck disable=SC2034 # read by the modules
 SELF=$cli
 LIB=$bin/lib
+# shellcheck disable=SC1090,SC1091 # the modules are definitions only
 for m in common config state lease events; do . "$LIB/$m.sh"; done
 SERVE_DIR=$work/serve
 mkdir -p "$SERVE_DIR"

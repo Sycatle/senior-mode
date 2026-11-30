@@ -107,7 +107,7 @@ session 91-sonnet delivered pr
 SENIOR_MODE_NOW=1800000100 once || fail "AD: serve failed: $(cat "$work/out")"
 outcome_of 91 delivered AD
 [ ! -e "$state/91.apierror" ] || fail "AD: a delivery kept the API error count"
-grep 'issues/91/' "$GH_LOG" | grep -vq worker && fail "AD: a recovered ticket got needs-human"
+grep 'issues/91/' "$GH_LOG" | grep -v 'comments?per_page' | grep -vq worker && fail "AD: a recovered ticket got needs-human"
 # A batch that ends this way: every ticket goes back to Ready together, none is failed.
 saved_fields=$fields
 fields=$(jq '. + {Paths: {id: "F_PA"}}' <<<"$fields")

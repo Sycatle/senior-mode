@@ -238,7 +238,7 @@ adr_status() {
 # the invalid JSON of a layer to a lift without its ADR; `lifted` lists the lifts that hold. --validate also
 # reads every layer and profile file against its schema.
 config_resolve() { # [--validate]
-  local validate=false root common n t j need findings='[]' out name prof pre layers merged gates lifted='[]' g adr st base lifts
+  local validate=false root common n t j need findings='[]' out name prof pre layers merged gates lifted='[]' g adr st base lifts allow pol ignored='[]'
   local -A layer=() present=() text=()
   [ "${1:-}" != --validate ] || validate=true
   root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
@@ -253,6 +253,10 @@ config_resolve() { # [--validate]
     text[organization]=$(jq -c .config <<<"$j")
     orgsrc=$(jq -r .source <<<"$j")
   fi
+  # The command keys that the repository and local layers accept from the organization (org.allowExec, org_policy).
+  allow=$(printf '%s\n%s\n' "${text[repository]}" "${text[local]}" |
+    jq -sc '[.[] | select(type == "object") | .org? // empty | select(type == "object") | .allowExec? // empty | select(type == "array") | .[] | strings] | unique' 2>/dev/null) ||
+    allow='[]'
   for n in repository organization local; do
     t=${text[$n]}
     layer[$n]='{}'
@@ -260,6 +264,12 @@ config_resolve() { # [--validate]
     [ -n "$t" ] || continue
     present[$n]=true
     if j=$(jq -c 'if type == "object" then . else error("not an object") end' <<<"$t" 2>/dev/null); then
+      if [ "$n" = organization ]; then
+        pol=$(org_policy "$j" "$allow")
+        j=$(jq -c .config <<<"$pol")
+        ignored=$(jq -c .ignored <<<"$pol")
+        findings=$(jq -c --argjson i "$ignored" '. + [$i[] | {level: "warning", layer: "organization", path, message}]' <<<"$findings")
+      fi
       layer[$n]=$j
       if [ "$n" != repository ] && jq -e '.process | type == "object" and has("lifts")' <<<"$j" >/dev/null 2>&1; then
         layer[$n]=$(jq -c 'del(.process.lifts)' <<<"$j")
@@ -288,10 +298,10 @@ config_resolve() { # [--validate]
   ! config_from_base || base=" on $(default_branch 2>/dev/null || echo the base branch)"
   layers=$(jq -nc --argjson d "$DEFAULTS" --argjson p "$prof" --argjson o "${layer[organization]}" --argjson r "${layer[repository]}" \
     --argjson l "${layer[local]}" --argjson op "${present[organization]}" --argjson rp "${present[repository]}" \
-    --argjson lp "${present[local]}" --arg orgsrc "$orgsrc" --arg base "$base" '[
+    --argjson lp "${present[local]}" --arg orgsrc "$orgsrc" --arg base "$base" --argjson ign "$ignored" '[
     {name: "defaults", source: "the plugin defaults", present: true, config: $d},
     {name: "profile", source: "profile \($p.name) (\($p.origin))", present: true, config: $p.config},
-    {name: "organization", source: $orgsrc, present: $op, config: $o},
+    {name: "organization", source: $orgsrc, present: $op, config: $o, ignored: $ign},
     {name: "repository", source: ".claude/senior-mode.json\($base)", present: $rp, config: $r},
     {name: "local", source: ".claude/senior-mode.local.json", present: $lp, config: $l}]')
   merged=$(jq -c "$CONFIG_MERGE"'reduce .[] as $l ({}; merge2($l.config))' <<<"$layers")
@@ -470,22 +480,28 @@ config_explain() {
     return
   fi
   res=$(config_resolve --validate)
-  jq -e --arg k "$key" '(try (.merged | getpath($k | split("."))) catch null) != null' <<<"$res" >/dev/null ||
+  jq -e --arg k "$key" 'def under($a; $b): ($b | length) <= ($a | length) and $a[:($b | length)] == $b;
+    ($k | split(".")) as $p
+    | (try (.merged | getpath($p)) catch null) != null or any(.layers[].ignored[]?; under($p; .path | split(".")))' <<<"$res" >/dev/null ||
     die "unknown config key: $key"
   jq -r --arg k "$key" '
     def pad($n): (. + (" " * $n))[0:$n];
+    def under($a; $b): ($b | length) <= ($a | length) and $a[:($b | length)] == $b;
     ($k | split(".")) as $p
     | ([["protected"], ["secrets"], ["envGuard", "forbidden"]] | index([$p]) != null) as $union
     | . as $r
-    | ($r.layers | map(. + {v: (try (.config | getpath($p)) catch null)})) as $L
+    | ($r.layers | map(. + {v: (try (.config | getpath($p)) catch null),
+        ign: ([(.ignored // [])[] | select(under($p; .path | split(".")))][0])})) as $L
     | ([$L[] | select(.present and .v != null)] | last) as $win
     | "\($k) = \($r.merged | getpath($p) | tojson)",
       (if $union then "winner: every layer (a safety list is the union of its layers: a layer adds to it, none removes)"
+       elif $win == null and ($L | any(.ign != null)) then "winner: none (the layer that sets it is ignored)"
        elif $win == null then "winner: computed (the gates of the profile stay locked unless process.lifts names an accepted ADR)"
        else "winner: \($win.name) (\($win.source))" end),
       "layers, highest first:",
       ($L | reverse | .[] | "  \(.name | pad(13)) "
         + (if (.present | not) then "no file"
+           elif .ign != null then .ign.message
            elif .v == null then "not set"
            else (.v | tojson | if length > 70 then .[0:67] + "..." else . end)
              + (if $union then "  adds" elif .name == $win.name then "  wins" else "  shadowed by \($win.name)" end) end)),

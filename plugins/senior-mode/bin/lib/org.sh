@@ -137,6 +137,27 @@ org_layer_read() { # repository-layer-text local-layer-text
     '{sha: $s, source: $src, config: (if type == "object" then del(.org) else {} end)}' "$cfg" 2>/dev/null || return 0
 }
 
+# What the organization layer (JSON $1) may set (#735, spec 329 section 6.1): $2 is the JSON list of the keys that the repository
+# and local layers accept from it (`org.allowExec`). Prints {config, ignored}: the layer without the keys that run a command
+# and are not allowed (ORG_EXEC_KEYS), the keys that name this machine (ORG_MACHINE_KEYS) and the lifts of a locked gate (only a
+# repository ADR lifts one), and `ignored`, one {path, kind, message} per key dropped. The lists of the safety base are not
+# touched here: a layer adds to them and none removes (the merge of config_resolve).
+# shellcheck disable=SC2016 # a jq program, not shell
+org_policy() { # layer-json allowed-keys-json
+  jq -c --argjson exec "$ORG_EXEC_KEYS" --argjson machine "$ORG_MACHINE_KEYS" --argjson allow "$2" '
+    def set($p): try (getpath($p) != null) catch false;
+    . as $c
+    | ([$exec[] | . as $k | select($allow | index($k) | not) | select($c | set($k | split(".")))
+        | {path: $k, kind: "exec", message: "ignored: runs commands, needs org.allowExec"}]
+      + [$machine[] | . as $k | select($c | set($k | split(".")))
+        | {path: $k, kind: "machine", message: "ignored: names this machine, not inherited from the organization"}]
+      + (if $c | set(["process", "lifts"]) then
+          ([($c.process.lifts | if type == "array" then .[] else empty end) | select(type == "object") | .rule | strings] | join(", ")) as $r
+          | [{path: "process.lifts", kind: "lift", message: "refused: the organization layer cannot lift a locked gate\(if $r != "" then " (\($r))" else "" end): only an accepted ADR of this repository, named in its own process.lifts, lifts one"}]
+        else [] end)) as $ign
+    | {config: (reduce $ign[] as $i ($c; delpaths([$i.path | split(".")]))), ignored: $ign}' <<<"$1"
+}
+
 # The organization layer of this clone, as JSON ({} when there is none): the file
 # <git common dir>/senior-mode/organization.json when a machine keeps one, else the organization's repository.
 org_layer() {

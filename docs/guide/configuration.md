@@ -185,7 +185,7 @@ print `[]` (an empty line for `github.protection`, `slot`, `slotDown` and `slotU
 ### Multi-repo keys
 
 The keys of [products of several repositories and organizations](multi-repo.md), all optional. A repository that sets none
-behaves as before. Only `project.home`, `serve.include`, `serve.exclude` and the `org.*` keys other than `org.allowExec` are read today; the others are **planned**, with the
+behaves as before. Only `project.home`, `serve.include`, `serve.exclude` and the `org.*` keys are read today; the others are **planned**, with the
 ticket that adds each, and the plugin does not know them yet: `config get` and `config validate` refuse them until then.
 
 | Key | Default | Meaning | Where | Ticket |
@@ -201,7 +201,7 @@ ticket that adds each, and the plugin does not know them yet: `config get` and `
 | `org.repo` | `.github` | Repository of the owner that holds the organization layer | repository, local | available |
 | `org.path` | `senior-mode` | Directory of that repository that holds it; selects one of several product directories | repository, local | available |
 | `org.ref` | default branch | Branch, tag or commit of the organization layer to read, to pin it | repository, local | available |
-| `org.allowExec` | `[]` | Keys that run a command (`commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown`, `notify.webhook`) accepted from the organization layer | repository, local | planned, #735 |
+| `org.allowExec` | `[]` | Keys that run a command (`commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown`, `notify.webhook`) accepted from the organization layer; every other key that runs a command is ignored when the organization sets it | repository, local | available |
 | `project.home` | written by `setup github --project` | The repository that holds the Project's duties (digest, Ready-by-rule pass); every member names the same one | repository | available |
 
 ## Validation and the JSON schema
@@ -261,8 +261,20 @@ The organization layer is fetched with one conditional read (ETag) at most every
 copy is used and one line says `org layer: cached <sha>, <age>`; with none the layer is empty and one line says so. A
 missing repository or directory is an empty layer, checked again after an hour. Reading it never fails a command.
 
+What the organization may not set (spec 329 §6.1): a configuration that anyone with write access to one repository can
+change must not run code on every machine that serves the others.
+
+- **Commands do not inherit.** `commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown` and `notify.webhook` are
+  ignored when they come from the organization, unless the repository (or its local file) lists the key in `org.allowExec`:
+  `{"org": {"allowExec": ["commands"]}}`. `config explain commands.test` says `ignored: runs commands, needs org.allowExec`,
+  `config validate` warns, and `status` lists the ignored keys on one line.
+- **Machine keys do not inherit.** `serve.repos`, `serve.worker` and `serve.scope` name this machine: ignored, with a warning.
+- **The locked base is not liftable by the organization.** A `process.lifts` of the organization is refused with its reason;
+  only an accepted ADR of the repository, named in the repository's own `process.lifts`, lifts a gate, and `status` flags it.
+  The trust gate is not a key.
+
 The safety lists (`protected`, `secrets`, `envGuard.forbidden`) are the **union** of the layers: a layer adds to
-them, none removes. `senior-mode config explain <key>` prints the value, the layer that won, and every layer's
+them, none removes (an empty list in the repository leaves the organization's entries). `senior-mode config explain <key>` prints the value, the layer that won, and every layer's
 value with the ones it shadows:
 
 ```

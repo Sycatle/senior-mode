@@ -115,6 +115,8 @@ done
 . "$LIB/run.sh"
 # shellcheck source=lib/decide.sh
 . "$LIB/decide.sh"
+# shellcheck source=lib/telegram.sh
+. "$LIB/telegram.sh"
 # shellcheck source=lib/prompts.sh
 . "$LIB/prompts.sh"
 # shellcheck source=lib/schedule.sh

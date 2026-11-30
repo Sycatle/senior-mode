@@ -57,8 +57,8 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `ledger.sh`: the cost ledger (`ledger_append`, `ledger_rebuild`, `ledger_running`, `ledger_sum`; `ledger-YYYY-MM` in the serve dir, `serve_step_09_ledger`).
 - `skeleton.sh`: red test skeletons of `start` and their `ready` check. `clean.sh`: `clean` (branches, worktrees).
 - `run.sh`: `run` (ticket sessions, review, merge, report) and its helpers, `notify`. `decide.sh`: the decision marker of `notify --option`, `notify_plain`, `DECIDE_DEF` (jq), the expiry step.
-- `prompts.sh`: prompts of the run and serve sessions.
-- `schedule.sh`: `schedule install` (cron, systemd).
+- `prompts.sh`: prompts of the run and serve sessions. `schedule.sh`: `schedule install` (cron, systemd).
+- `telegram.sh`: decisions answered from Telegram (`serve_step_26_telegram`: send, `getUpdates`, `decide_answer`; token by `curl -K -`; `status.d/telegram.sh`).
 - `egress.sh`: the egress allowlist of sandboxed sessions (`egress_decide`, `egress_start`/`egress_stop`); the proxy itself is `plugins/senior-mode/sandbox/egress-proxy.sh` (socat, one handler per connection).
 - `sandbox.sh`: `sandbox_mode`, `sandbox_runtime` (podman, then docker), `sandbox_enabled`, `sandbox_credential_ok` and the pure `sandbox_decide` (container, host or hold).
 - `serve.sh`: `serve` (loop, poll, drain, install; the loop runs each `serve_step_<NN>_<name>` of any module, in `<NN>` order). Then `serve-ends.sh`

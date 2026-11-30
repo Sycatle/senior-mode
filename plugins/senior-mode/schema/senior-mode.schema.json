@@ -744,6 +744,15 @@
             "url": { "type": "string", "pattern": "^(https?://.+)?$", "description": "URL that serve pings every interval seconds (dead-man's switch: ntfy, healthchecks.io, a webhook); off when empty." },
             "interval": { "type": "integer", "minimum": 1, "description": "Seconds between two pings, checked at the end of a completed poll." }
           }
+        },
+        "telegram": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tokenFile": { "type": "string", "description": "File (mode 0600, outside every repository) with the token of the Telegram bot, one line; ~ is the home directory. Off when empty." },
+            "chat": { "type": "string", "pattern": "^(-?[0-9]+)?$", "description": "The id of the Telegram chat that gets the decisions and whose callbacks are read. Off when empty." },
+            "users": { "type": "array", "items": { "type": "string", "pattern": "^-?[0-9]+$" }, "description": "The Telegram user ids that may answer a decision from the chat (default: the chat's own id)." }
+          }
         }
       }
     },

@@ -6,7 +6,7 @@ DEFAULTS='{
   "serve": { "interval": 60, "grace": 600, "breakerCooldown": 900, "breakerMax": 14400, "backoffBase": 30, "backoffMax": 900, "callTimeout": 60, "unknownBackoffMax": 60, "unknownMaxAttempts": 3, "pendingReviewHours": 12, "fallbackAfter": 3, "worker": "", "leaseTtl": 600, "include": ["*"], "exclude": [], "envFiles": [] },
   "stuck": { "tokens": { "S": 5000000, "M": 10000000, "L": 20000000 } },
   "sandbox": { "mode": "auto", "runtime": "auto", "image": "", "credentialFile": "~/.config/senior-mode/credentials.env", "memory": "4g", "cpus": "2", "pids": 512 },
-  "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60, "heartbeat": { "url": "", "interval": 300 } },
+  "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60, "heartbeat": { "url": "", "interval": 300 }, "telegram": { "tokenFile": "", "chat": "", "users": [] } },
   "decision": { "ttl": "168h" },
   "hooks": { "timeout": 30, "maxConcurrent": 4, "maxAge": 3600, "env": [], "enable": [], "on": [] },
   "agent": { "command": "claude" },

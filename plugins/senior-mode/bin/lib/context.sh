@@ -297,6 +297,8 @@ context() {
   issue=""
   [ -z "$branch" ] || issue=$(workflow_branch_issue "$branch") || issue=""
   head=$(printf '%s\n' "$head"; overrides_context || true; vision_brief "$root" "$issue" || true)
+  # What the owner decided on this ticket (#800), first after the rest of the start: a session begins with the answer.
+  if [ -n "$issue" ] && declare -F decide_briefing >/dev/null; then head=$(printf '%s\n' "$head"; decide_briefing "$issue"); fi
   spec="" epic="" rc=0
   if [ -n "$issue" ]; then
     json=$(context_load "$root" "$issue") || rc=$?

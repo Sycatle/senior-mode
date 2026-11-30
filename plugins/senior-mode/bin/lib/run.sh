@@ -329,14 +329,19 @@ run_relaunch() {
   sid=$(cat "$RUN_DIR/$n.sid" 2>/dev/null) || sid=""
   if [ "$(config_get agent.command)" = claude ] && [[ $sid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] && [ "$(state_num "$RUN_DIR/$n.resumefail")" -lt 2 ]; then
     state_write "$RUN_DIR/$n.resuming" <"$f"
-    printf 'The session was interrupted by %s; continue where you stopped.\n' "$(sed -n 2p "$f")" | state_write "$RUN_DIR/$n.relaunch"
+    { printf 'The session was interrupted by %s; continue where you stopped.\n' "$(sed -n 2p "$f")"; run_owner_decided "$n"; } | state_write "$RUN_DIR/$n.relaunch"
     rm -f "$f"
     echo "resume $sid"
   else
-    { cat "$RUN_DIR/$n.prompt"; run_checkpoint_facts "$n" "$(sed -n 2p "$f")" "$f"; } | state_write "$RUN_DIR/$n.relaunch"
+    { cat "$RUN_DIR/$n.prompt"; run_checkpoint_facts "$n" "$(sed -n 2p "$f")" "$f"; run_owner_decided "$n"; } | state_write "$RUN_DIR/$n.relaunch"
     rm -f "$f" "$RUN_DIR/$n.resuming"
     echo fresh
   fi
+}
+
+# `The owner decided: <option>` when the ticket $1 was answered by /decide, ntfy or Telegram (decide_owner_line, #800); else nothing.
+run_owner_decided() {
+  ! declare -F decide_owner_line >/dev/null || decide_owner_line "$1"
 }
 
 # What is known of the interrupted session of ticket $1 ($2 the cause, $3 its <n>.interrupted), for a session that starts again on

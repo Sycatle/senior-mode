@@ -15,6 +15,7 @@ echo "$*" >>"$GH_LOG"
 [ -z "${GH_FAIL:-}" ] || exit 1
 case "$*" in
   *"issue view"*) printf '%s\n' "$GH_ISSUE" ;;
+  *"api repos/o/r/issues/12/comments"*) printf '%s\n' "${GH_COMMENTS:-}" ;;
   *"pr list"*"--head"*) [ -z "${GH_PRS_FAIL:-}" ] || exit 1; printf '%s\n' "${GH_OPEN_PR:-[]}" ;;
   *"pr list"*) [ -z "${GH_PRS_FAIL:-}" ] || exit 1; printf '%s\n' "${GH_PRS:-[]}" ;;
   *"pr view"*) cat "$GH_DIR/pr-$(sed -E 's/.*pr view ([0-9]+).*/\1/' <<<"$*").json" 2>/dev/null || exit 1 ;;
@@ -393,6 +394,18 @@ GH_ISSUE='{"number":12,"title":"Let people log in","state":"OPEN","projectItems"
 for want in "Acceptance criteria:" "Given B, then b." "Given C, then c."; do
   grep -qF "$want" <<<"$out" || fail "numbered criteria under '### Criteria:' not read ('$want'): $out"
 done
+
+# The answer of a decision (#800): the line of the last answer of a collaborator comes right after the router, before the ticket, so a
+# session starts with what was decided; an answer of anyone else is not read.
+answer='{"id":1,"login":"owner","body":"Decision d12-1: Keep SQLite (by @owner)\n\n<!-- senior-mode:answer {\"id\":\"d12-1\",\"key\":\"a\",\"by\":\"owner\",\"via\":\"github\"} -->","authorAssociation":"OWNER","createdAt":"2026-11-30T10:00:00Z"}'
+GH_COMMENTS=$answer context "$repo"
+[ "$(grep -n '^Decision d12-1: Keep SQLite' <<<"$out" | cut -d: -f1)" -lt "$(grep -n '^Current ticket' <<<"$out" | cut -d: -f1)" ] ||
+  fail "the decision does not come before the ticket: $out"
+grep -qF "(by @owner)" <<<"$out" || fail "no decision line: $out"
+GH_COMMENTS=$(jq -c '.authorAssociation = "NONE"' <<<"$answer") context "$repo"
+grep -qF "Decision d12-1" <<<"$out" && fail "the answer of a stranger was read: $out"
+context "$repo"
+grep -qF "Decision d12-1" <<<"$out" && fail "a decision line with no answer: $out"
 
 [ "$failures" -eq 0 ] && echo "context: all cases pass"
 exit "$failures"

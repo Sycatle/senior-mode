@@ -869,6 +869,9 @@ run_blocker() {
     echo "it is external (a fork or a non-collaborator): its merge stays human"
   elif [ "$RUN_PROTECTION" != ruleset ] && [ "$RUN_PROTECTION" != local ]; then
     echo "the server enforces no branch protection (github.protection is ${RUN_PROTECTION:-unset})"
+  # A ruleset holds a rule senior-mode cannot satisfy (workflow.unmapped, #738): no merge, no --admin, no bypass.
+  elif reason=$(workflow_ruleset_blocker "$RUN_ROOT") && [ -n "$reason" ]; then
+    echo "$reason"
   elif jq -e '[.labels[]?.name] | index("needs-human")' <<<"$3" >/dev/null; then
     echo "labelled needs-human"
   # The workflow detected in the project (spec 409 §3): its base branch, title, template headings and issue link.

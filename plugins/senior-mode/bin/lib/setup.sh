@@ -122,9 +122,99 @@ review_reason() { # root block-owns slug
   return 1
 }
 
+# The id of the repository's own ruleset senior-mode, nothing when there is none.
+ruleset_own_id() { # slug
+  gh_retry api "repos/$1/rulesets" --jq '[.[] | select(.name == "senior-mode" and .source_type == "Repository")][0].id // empty'
+}
+
+# The rules in force on the branch $2 of $1, whatever ruleset gives them (GET repos/<repo>/rules/branches/<branch>, repository
+# access only), each with the name of its ruleset as `ruleset_name`: a JSON array, empty when GitHub does not answer (a plan without
+# rulesets, a token that cannot read them), so that setup goes on as it did before the effective rules were read (#738).
+rules_effective() {
+  local rules names
+  rules=$(gh_retry api "repos/$1/rules/branches/$2" 2>/dev/null) && jq -e 'type == "array"' <<<"$rules" >/dev/null 2>&1 || { echo '[]'; return 0; }
+  names=$(gh_retry api "repos/$1/rulesets" --jq '.[] | "\(.id)\t\(.name)"' --paginate 2>/dev/null |
+    jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries' 2>/dev/null) || names='{}'
+  [ -n "$names" ] || names='{}'
+  jq -c --argjson n "$names" 'map(. + {ruleset_name: ($n[(.ruleset_id | tostring)] // .ruleset_source // "unnamed")})' <<<"$rules"
+}
+
+# What the effective rules $1 give of the five senior-mode needs (ADR 0006), for the merge method $2, with the required status checks
+# $3 (true or false: github.requiredChecks), the project's own required contexts $4 (workflow.ci.required, a JSON array) and whether its CI
+# publishes them $5 (true when ci.mode is existing). A JSON object: org (an organization ruleset gives a rule), rows (each needed rule, its
+# label and the rulesets that provide it), missing (the rule types to add to the ruleset senior-mode) and unmapped (what a ruleset other
+# than senior-mode's requires and senior-mode cannot satisfy: an approving review, merge methods without $2, a status context it does not
+# publish, a merge queue, signed commits; each as `<source> ruleset "<name>" requires <rule>`; none unless an organization ruleset gives
+# a rule, so that a repository without one is dealt with as before).
+# shellcheck disable=SC2016 # a jq program, not shell
+RULES_JQ='
+def src: ((.ruleset_source_type // "Repository") | ascii_downcase) + " ruleset \"" + (.ruleset_name // .ruleset_source // "unnamed") + "\"";
+def own: (.ruleset_source_type // "Repository") == "Repository" and (.ruleset_name // "") == "senior-mode";
+def methods: .parameters.allowed_merge_methods // ["merge", "squash", "rebase"];
+def ctxs: [.parameters.required_status_checks[]?.context];
+def ours: ["senior-mode/ci", "senior-mode/review", "senior-mode/security"];
+def rulelabel: {deletion: "deletion", non_fast_forward: "no force push", required_linear_history: "linear history",
+  pull_request: "pull request with \($merge)", required_status_checks: "required status checks"}[.];
+. as $r
+| (["deletion", "non_fast_forward"] + (if $merge == "rebase" then ["required_linear_history"] else [] end) + ["pull_request"]
+  + (if $checks then ["required_status_checks"] else [] end)) as $need
+| [$need[] | . as $t | [$r[] | select(.type == $t)] as $all
+  | (if $t == "pull_request" then [$all[] | select(methods | index($merge))]
+     elif $t == "required_status_checks" then
+       (if ($all | any(.parameters.strict_required_status_checks_policy // false))
+          and ([$all[] | ctxs[]] as $c | ours | all(. as $o | $c | index($o))) then $all else [] end)
+     else $all end) as $p
+  | {rule: $t, label: ($t | rulelabel), sources: ($p | map(src) | unique), blocked: ($t == "pull_request" and $p == [] and $all != [])}] as $rows
+| [$r[] | select(own | not) | . as $x
+  | (if .type == "pull_request" then
+       ((if (.parameters.required_approving_review_count // 0) > 0
+         then ["an approving review (\(.parameters.required_approving_review_count) required)"] else [] end)
+        + (if (methods | index($merge)) == null then ["only the merge methods \(methods | join(", ")), without \($merge)"] else [] end))
+     elif .type == "merge_queue" then ["a merge queue"]
+     elif .type == "required_signatures" then ["signed commits"]
+     elif .type == "required_status_checks" then
+       [ctxs[] | select(. as $c | (($c | startswith("senior-mode/")) or ($existing and (($required | index($c)) != null))) | not)
+         | "the status check \"\(.)\", which senior-mode does not publish"]
+     else [] end)[] | "\($x | src) requires \(.)"] as $un
+| ($r | any(.ruleset_source_type == "Organization")) as $org
+| {org: $org, rows: $rows, missing: [$rows[] | select((.sources | length) == 0 and (.blocked | not)) | .rule],
+   unmapped: (if $org then $un else [] end)}'
+rules_assess() { # effective merge checks required existing
+  jq -c --arg merge "$2" --argjson checks "$3" --argjson required "$4" --argjson existing "$5" "$RULES_JQ" <<<"$1"
+}
+
+# The assessment of the branch $2 of $1 for the config $3 and the requirement of status checks $4.
+rules_for() { # slug branch file checks
+  rules_assess "$(rules_effective "$1" "$2")" "$(jq -r '.workflow.merge // "rebase"' "$3")" "$4" \
+    "$(jq -c '.workflow.ci.required // []' "$3")" "$(jq '.ci.mode == "existing"' "$3")"
+}
+
+# The lines of an assessment $1: each rule and the ruleset that provides it, or what happens to it ($2 true: a dry run), then what
+# is not mapped. Nothing unless an organization ruleset gives a rule: without one setup says what it always said.
+rules_say() {
+  jq -r --argjson dry "$2" 'select(.org) | (.rows[] | "rules: " + .label + (if (.sources | length) > 0 then " from " + (.sources | join(", "))
+      elif .blocked then " not provided, and not added: it could not be met (see below)"
+      else " not provided, " + (if $dry then "would be added" else "added" end) + " to ruleset senior-mode" end)),
+    (.unmapped[] | "rules: not mapped, " + .)' <<<"$1"
+  jq -e 'select(.org) | .unmapped | length > 0' <<<"$1" >/dev/null 2>&1 &&
+    echo "rules: serve and run do not merge here while one of them stands (the pull request waits for a person, never an --admin merge or a bypass); lift it in the ruleset, then run setup github again"
+  return 0
+}
+
+# Records the unmapped reasons of the assessment $2 in workflow.unmapped of the config $1: the entries that name a ruleset are refreshed
+# (and dropped when nothing is unmapped any more), the others kept. No workflow key is made for nothing.
+rules_unmapped_write() { # file assessment
+  json_update "$1" '(.workflow.unmapped // []) as $cur
+    | ([$cur[] | select(test("^[a-z]+ ruleset \".*\" requires ") | not)] + $u) as $new
+    | if ($new | length) > 0 then .workflow.unmapped = $new
+      else (if .workflow then del(.workflow.unmapped) else . end) | (if .workflow == {} then del(.workflow) else . end) end' \
+    --argjson u "$(jq -c '.unmapped // []' <<<"$2")" || [ $? -eq 2 ] || die "could not write .claude/senior-mode.json"
+}
+
 # Creates the senior-mode ruleset of the repository, or updates it; $2 is whether it requires code
 # owner review (true when CODEOWNERS owns the protected zones), $3 whether it requires the statuses
 # (github.requiredChecks, default true): false leaves the rule out, and an update removes the one it had.
+# $5, a JSON array of rule types, keeps only those rules: the ones the effective rules lack (#738); it never updates.
 setup_ruleset() {
   local id body cur
   body=$(jq -c --argjson r "$2" '(.rules[] | select(.type == "pull_request") | .parameters.require_code_owner_review) = $r' \
@@ -141,8 +231,8 @@ setup_ruleset() {
             (. as $ours | $ours + [($c[0].workflow.ci.required // [])[] | {context: .} | select(.context | IN($ours[].context) | not)])
         else . end' <<<"$body")
   fi
-  id=$(gh_retry api "repos/$1/rulesets" \
-    --jq '[.[] | select(.name == "senior-mode" and .source_type == "Repository")][0].id // empty') || return 1
+  [ -z "${5:-}" ] || body=$(jq -c --argjson k "$5" '.rules |= map(select(.type | IN($k[])))' <<<"$body")
+  id=$(ruleset_own_id "$1") || return 1
   if [ -n "$id" ]; then
     # Required checks someone added by hand stay: ours are merged into them.
     if [ "${3:-true}" = true ]; then
@@ -307,7 +397,7 @@ type:spike|d4c5f9|Timeboxed research: a note, an ADR or framed tickets, never me
 
 # `setup github --dry-run`: what a run would do, from the config and read-only calls; nothing is written, on GitHub or here.
 setup_plan() { # config-file owner-type checks slug [attached]
-  local file=$1 labels=$LABELS$'\n'$TYPE_LABELS merge globs mode
+  local file=$1 labels=$LABELS$'\n'$TYPE_LABELS merge globs mode rules
   merge=$(jq -r '.workflow.merge // "rebase"' "$file")
   globs=$(jq -c '.protected // []' "$file")
   mode=$(jq -r '.ci.mode // "local"' "$file")
@@ -315,14 +405,20 @@ setup_plan() { # config-file owner-type checks slug [attached]
   echo "labels: $(cut -d'|' -f1 <<<"$labels" | paste -sd' ')"
   echo "merges: $merge$([ "$merge" != rebase ] || echo " only"), branches deleted after merge"
   [ "$globs" = "[]" ] || echo "CODEOWNERS: owner for the protected zones $globs"
-  echo "default branch: ruleset senior-mode$([ "$3" = true ] || echo ", no status check required (github.requiredChecks is false)")"
+  rules=$(rules_for "$4" "${branch:-main}" "$file" "$3")
+  if [ "$(jq -r .org <<<"$rules")" = true ]; then
+    rules_say "$rules" true
+    echo "default branch: ruleset senior-mode with $(jq -r 'if (.missing | length) > 0 then "only the missing rules (" + (.missing | join(", ")) + ")" else "no rule: none is missing, so none is created" end' <<<"$rules")"
+  else
+    echo "default branch: ruleset senior-mode$([ "$3" = true ] || echo ", no status check required (github.requiredChecks is false)")"
+  fi
   echo "workflows: ci.mode $mode"
   echo "security: Dependabot alerts, secret scanning with push protection, Dependabot version updates"
   echo "dry run: nothing changed; senior-mode setup github does it"
 }
 
 setup_github() {
-  local root file slug owner name owner_type owner_node private template project number id how fields labels label color description err ci="" globs checks review=false codeowner codeowners_owns=false reason
+  local root file slug owner name owner_type owner_node private template branch rules missing project number id how fields labels label color description err ci="" globs checks review=false codeowner codeowners_owns=false reason
   local migrate=false dry=false upgrade=false made merge ctx scratch="" attach="" home=""
   while [ $# -gt 0 ]; do
     case $1 in
@@ -354,8 +450,9 @@ setup_github() {
       die "could not write .claude/senior-mode.json"
   fi
   slug=$(repo_slug) owner=${slug%%/*} name=${slug#*/}
-  IFS='|' read -r owner_type owner_node private < <(gh_retry api "repos/$slug" \
-    --jq '[.owner.type, .owner.node_id, (.private | tostring)] | join("|")') || die "cannot read $slug on GitHub"
+  IFS='|' read -r owner_type owner_node private branch < <(gh_retry api "repos/$slug" \
+    --jq '[.owner.type, .owner.node_id, (.private | tostring), (.default_branch // "")] | join("|")') || die "cannot read $slug on GitHub"
+  branch=${branch:-main}
   template=$(jq -r --argjson d "$DEFAULTS" '($d * .).board.template' "$file")
   # The Project only: no ruleset, label, repository setting or workflow, whatever github.requiredChecks says.
   if [ "$upgrade" = true ]; then
@@ -434,20 +531,38 @@ setup_github() {
     fi
   fi
 
+  # The effective rules of the default branch (#738): an organization ruleset that gives a rule is not duplicated, and what senior-mode
+  # cannot satisfy is reported and kept in workflow.unmapped, where run and serve read why they do not merge. Without an organization
+  # ruleset nothing of this happens and the whole ruleset is made as before.
+  rules=$(rules_for "$slug" "$branch" "$file" "$checks")
+  missing=""
+  if [ "$(jq -r .org <<<"$rules")" = true ]; then
+    rules_say "$rules" false
+    missing=$(jq -c .missing <<<"$rules")
+    [ "$missing" != "[]" ] || missing=none
+    [ "$missing" = none ] || [ -z "$(ruleset_own_id "$slug")" ] || { echo "rules: the ruleset senior-mode exists and is left as it is"; missing=none; }
+  fi
+  rules_unmapped_write "$file" "$rules"
   # Before the workflows: a refused ruleset forces ci.mode local, which decides what happens to them.
-  if err=$(setup_ruleset "$slug" "$review" "$checks" "$file" 2>&1 >/dev/null); then
+  if err=$(if [ -z "$missing" ]; then setup_ruleset "$slug" "$review" "$checks" "$file"; elif [ "$missing" != none ]; then
+    setup_ruleset "$slug" "$review" "$checks" "$file" "$missing"; fi 2>&1 >/dev/null); then
     setup_protection "$file" ruleset
     ctx="senior-mode/ci, senior-mode/review and senior-mode/security"
     jq -e '.ci.mode == "existing" and ((.workflow.ci.required // []) | length) > 0' "$file" >/dev/null &&
       ctx+=" next to $(jq -r '.workflow.ci.required | join(", ")' "$file")"
-    if [ "$merge" != rebase ] && [ "$checks" = true ]; then
+    if [ "$missing" = none ]; then
+      echo "default branch: no ruleset created or changed, the rulesets above give what senior-mode needs; other protection untouched"
+    elif [ -n "$missing" ]; then
+      echo "default branch: ruleset senior-mode with only the missing rules ($(jq -r 'join(", ")' <<<"$missing")), the others come from the rulesets above; admins may bypass with gh pr merge --admin; other protection untouched"
+    elif [ "$merge" != rebase ] && [ "$checks" = true ]; then
       echo "default branch: ruleset senior-mode, pull requests only, $merge merges, $ctx on an up-to-date branch, no linear history requirement; admins may bypass with gh pr merge --admin; other protection untouched"
     elif [ "$checks" = true ]; then
       echo "default branch: ruleset senior-mode, pull requests only, rebase, $ctx on an up-to-date branch, linear history; admins may bypass with gh pr merge --admin; other protection untouched"
     else
       echo "default branch: ruleset senior-mode, pull requests only, $merge merges$([ "$merge" != rebase ] || echo ", linear history"); github.requiredChecks is false, so it requires no status check (senior-mode/ci, senior-mode/review and senior-mode/security are not required, and a required_status_checks rule it had is removed); admins may bypass with gh pr merge --admin; other protection untouched"
     fi
-    [ "$review" = false ] || echo "code owners: a pull request touching a protected zone needs the owner's approval, and GitHub never lets an author approve their own pull request; agents act as the owner (#175 gives them an identity of their own), so merging one is the owner's call by hand, with gh pr merge --admin"
+    [ "$review" = false ] || { [ -n "$missing" ] && ! jq -e 'index("pull_request")' <<<"$missing" >/dev/null 2>&1; } ||
+      echo "code owners: a pull request touching a protected zone needs the owner's approval, and GitHub never lets an author approve their own pull request; agents act as the owner (#175 gives them an identity of their own), so merging one is the owner's call by hand, with gh pr merge --admin"
   elif ruleset_refused <<<"$err"; then
     setup_protection "$file" local
     setup_audit "$root"

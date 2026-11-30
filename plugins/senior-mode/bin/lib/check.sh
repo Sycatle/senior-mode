@@ -1492,14 +1492,15 @@ heavy_carry() {
   echo "senior-mode/heavy = $state on ${2:0:7}: carried over from ${old:0:7}"
 }
 
-# What `publish` does about the heavy tier on the commit $1 (#717): nothing without a tier 3 check (or a tier 2 check the fast lane
-# defers, #485) or when the commit already has a heavy run; the result of SENIOR_MODE_HEAVY_FROM (the previous head, set by serve after a rebase) when git range-diff
+# What `publish` does about the heavy tier on the commit $1 (#717): nothing without a tier 3 check (a mutation step counts, #495;
+# or a tier 2 check the fast lane defers, #485) or when the commit already has a heavy run; the result of SENIOR_MODE_HEAVY_FROM (the previous head, set by serve after a rebase) when git range-diff
 # shows the same patches; else senior-mode/heavy pending at once and `check --tier 3 --publish <sha>` started detached, under a
 # slot, so that the caller never waits for it.
 heavy_start() {
   local sha=$1 dir lane
   lane=$(check_lane)
   [ "$(jq '[.checks // [] | .[] | select(.tier == 3)] | length' "$(config_file)")" -gt 0 ] || [ -n "$(config_get performance.bench.command 2>/dev/null)" ] ||
+    mutation_applies "$(git rev-parse --show-toplevel)" ||
     { [ "$lane" = fast ] && jq -e '[.checks // [] | .[] | select((.tier // 2) == 2 and .lane == "full")] | length > 0' "$(config_file)" >/dev/null; } || return 0
   dir=$(heavy_dir) || return 0
   [ ! -e "$dir/$sha.state" ] || return 0
@@ -1735,6 +1736,11 @@ check() {
   if [ "$run3" = true ] && [ -n "$(hot_touched path)" ]; then
     names+=("perf")
     cmds+=("$(printf '%q' "$SELF") perf-check")
+  fi
+  # The mutation score of the logic files the diff touches, once the project has a ratchet baseline (#495).
+  if [ "$run3" = true ] && mutation_applies "$root"; then
+    names+=("mutation")
+    cmds+=("$(printf '%q' "$SELF") mutation-check")
   fi
   nbuiltin=${#names[@]}
   bases=("${names[@]}")

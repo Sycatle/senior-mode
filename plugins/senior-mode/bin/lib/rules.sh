@@ -3,9 +3,9 @@
 # report an adapter turns into findings). Definitions only: the entry point dispatches `rules-check`.
 
 RULES_MATCHERS="line call comment loop suppression"
-RULES_FORMATS="jscpd knip knip-deps deptry vulture staticcheck gotidy cargo-dead udeps depcruise importlinter"
+RULES_FORMATS="jscpd knip knip-deps deptry vulture staticcheck gotidy cargo-dead udeps depcruise importlinter stryker mutmut gremlins cargo-mutants"
 # The formats whose report is text, not JSON: an empty one is a clean run.
-RULES_TEXT_FORMATS=" vulture gotidy importlinter "
+RULES_TEXT_FORMATS=" vulture gotidy importlinter mutmut "
 # The formats that read the text the diff adds (a manifest line, an import line), not only its line numbers.
 RULES_TEXT_NEEDED=" knip-deps deptry gotidy udeps depcruise importlinter "
 # The files no rule reads unless it lists their extension in `ext`: prose, data, lock files.
@@ -542,4 +542,144 @@ rules_issue_state() {
   else
     echo unknown
   fi
+}
+
+# ---- Mutation score (#495, spec 471 §4): tier 3 tool rules, one adapter per tool, `file<TAB>score` ----
+
+# The jq helpers of the adapters: $root strips the absolute prefix, `score` is the killed over the killed and the survived, a
+# percent with one decimal.
+# shellcheck disable=SC2016 # a jq program, not shell
+RULES_MUTATION_JQ='
+  def rel: if startswith($root + "/") then .[($root | length + 1):] else . end;
+  def score($k; $m): select($k + $m > 0) | (($k * 1000 / ($k + $m) | round) / 10);'
+
+# stryker (`--reporters json`): killed and timed out mutants against the survived and the uncovered; compile errors,
+# runtime errors and ignored mutants are not counted.
+# shellcheck disable=SC2016 # a jq program, not shell
+rules_stryker() {
+  jq -r --arg root "$1" "$RULES_MUTATION_JQ"'
+    (.files // {}) | to_entries[] | ([.value.mutants[]?.status]) as $s
+    | ([$s[] | select(. == "Killed" or . == "Timeout")] | length) as $k | ([$s[] | select(. == "Survived" or . == "NoCoverage")] | length) as $m
+    | score($k; $m) as $x | "\(.key | rel)\t\($x)"'
+}
+
+# gremlins (`--output`): KILLED and TIMED OUT against LIVED and NOT COVERED; not viable and skipped mutants are not counted.
+# shellcheck disable=SC2016 # a jq program, not shell
+rules_gremlins() {
+  jq -r --arg root "$1" "$RULES_MUTATION_JQ"'
+    (.files // [])[] | ([.mutations[]?.status]) as $s
+    | ([$s[] | select(. == "KILLED" or . == "TIMED OUT")] | length) as $k | ([$s[] | select(. == "LIVED" or . == "NOT COVERED")] | length) as $m
+    | score($k; $m) as $x | "\(.file_name | rel)\t\($x)"'
+}
+
+# cargo-mutants (`mutants.out/outcomes.json`): CaughtMutant and Timeout against MissedMutant; unviable mutants and the baseline run
+# are not counted.
+# shellcheck disable=SC2016 # a jq program, not shell
+rules_cargo_mutants() {
+  jq -r --arg root "$1" "$RULES_MUTATION_JQ"'
+    [(.outcomes // [])[] | select(.scenario | type == "object") | {f: .scenario.Mutant.file, s: .summary}] | group_by(.f)[]
+    | ([.[].s]) as $s | ([$s[] | select(. == "CaughtMutant" or . == "Timeout")] | length) as $k | ([$s[] | select(. == "MissedMutant")] | length) as $m
+    | score($k; $m) as $x | "\(.[0].f | rel)\t\($x)"'
+}
+
+# mutmut (`junitxml`, text): a testcase with a `<failure` is a survivor, one with `<skipped` is not counted, the others are killed.
+rules_mutmut() {
+  awk -v root="$1/" 'BEGIN { RS = "<testcase" }
+    NR > 1 {
+      f = ""
+      if (match($0, /file="[^"]*"/)) f = substr($0, RSTART + 6, RLENGTH - 7)
+      else if (match($0, /classname="[^"]*"/)) f = substr($0, RSTART + 11, RLENGTH - 12)
+      if (f == "") next
+      if (index(f, root) == 1) f = substr(f, length(root) + 1)
+      split($0, part, /<\/testcase>|\/>/)
+      body = part[1]
+      if (body ~ /<skipped/) next
+      if (body ~ /<failure/) m[f]++; else k[f]++
+      seen[f] = 1
+    }
+    END { for (f in seen) { t = k[f] + m[f]; if (t > 0) printf "%s\t%g\n", f, int(k[f] * 1000 / t + 0.5) / 10 } }'
+}
+
+# The mutation rules of the project at $1, one JSON line each: the rules of id `mutation` and tier 3 of its packs.
+rules_mutation_rules() {
+  local root=$1 cfg pack preset
+  cfg=$(config_effective 2>/dev/null | jq -c '.rules // {}') || return 0
+  preset=$(project_preset "$root")
+  while IFS= read -r pack; do
+    [ -n "$pack" ] && [ -f "$(rules_dir)/$pack.json" ] || continue
+    jq -c --arg p "$preset" '.rules[]? | select(.id == "mutation" and .tier == 3 and .kind == "tool") | select((.presets // []) | length == 0 or index($p))' "$(rules_dir)/$pack.json" 2>/dev/null || true
+  done < <(rules_packs "$root" "$cfg")
+}
+
+# The logic files the branch touches (a diff of the tree against the merge base, new files included), one JSON line per mutation
+# rule that has some: {"rule": <the rule>, "files": [...]}. A file is not measured when it is a test, when it is not of the rule's
+# `ext`, when it is under the rule's `skip` globs (glue: wiring, configuration) or under `ui.paths`, or when `rules.off.mutation`
+# turns it off (everywhere without `paths`).
+rules_mutation_plan() {
+  local root=$1 rules cfg full preset ui offwhy offpaths f ext r rext skip
+  local -a changed=() files=()
+  rules=$(rules_mutation_rules "$root")
+  [ -n "$rules" ] || return 0
+  full=$(config_effective 2>/dev/null) || return 0
+  cfg=$(jq -c '.rules // {}' <<<"$full")
+  preset=$(project_preset "$root")
+  ui=$(jq -r '(.ui.paths // []) | join("\t")' <<<"$full")
+  offwhy=$(jq -r '.off.mutation.why // empty' <<<"$cfg")
+  offpaths=$(jq -r '(.off.mutation.paths // []) | join("\t")' <<<"$cfg")
+  [ -z "$offwhy" ] || [ -n "$offpaths" ] || return 0
+  mapfile -t changed < <(changed_files "$root" 2>/dev/null || true)
+  while IFS= read -r r; do
+    rext=$(jq -r '(.ext // []) | join(",")' <<<"$r")
+    skip=$(jq -r '(.skip // []) | join("\t")' <<<"$r")
+    files=()
+    for f in ${changed[@]+"${changed[@]}"}; do
+      ext=$(rules_ext "$f")
+      [ -z "$rext" ] || [[ ,$rext, == *,$ext,* ]] || continue
+      ! test_file "$preset" "$f" && ! test_file x "$f" || continue
+      [ -z "$skip" ] || ! rules_under "$f" "$skip" || continue
+      [ -z "$ui" ] || ! rules_under "$f" "$ui" || continue
+      [ -z "$offwhy" ] || ! rules_under "$f" "$offpaths" || continue
+      files+=("$f")
+    done
+    [ "${#files[@]}" -eq 0 ] || jq -nc --argjson r "$r" --args '{rule: $r, files: $ARGS.positional}' "${files[@]}"
+  done <<<"$rules"
+}
+
+# `file<TAB>score` of each logic file the branch touches, measured by the tool of its rule on the tree $1. Prints nothing
+# when no file is touched. Fails, with the reason on stdout, when a tool is not installed (`tool missing: <tool>`, its install
+# command and the rules.off key) or prints no report: it never passes silently.
+rules_mutation_measure() {
+  local root=$1 plan line rule files needs install format cmd tmp report bad=0 scores
+  local -a fl=()
+  plan=$(rules_mutation_plan "$root")
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    rule=$(jq -c '.rule' <<<"$line")
+    mapfile -t fl < <(jq -r '.files[]' <<<"$line")
+    needs=$(jq -r '.needs // (.run | split(" ")[0])' <<<"$rule")
+    install=$(jq -r '.install // "install it"' <<<"$rule")
+    format=$(jq -r '.format' <<<"$rule")
+    if ! command -v "$needs" >/dev/null 2>&1; then
+      echo "tool missing: $needs (install: $install; or turn the rule off with rules.off.mutation and a why)"
+      bad=1
+      continue
+    fi
+    tmp=$(mktemp -d)
+    cmd=$(jq -r '.run' <<<"$rule")
+    cmd=$(files_subst "${cmd//\{out\}/$tmp}" "${fl[@]}")
+    report=$(cd "$root" && bash -c "$cmd" 2>/dev/null) || true
+    rm -rf "$tmp"
+    if [[ $RULES_TEXT_FORMATS != *" $format "* ]] && ! jq -e . <<<"$report" >/dev/null 2>&1; then
+      report=""
+    fi
+    if [ -z "$report" ]; then
+      echo "tool failed: $needs printed no report (mutation)"
+      bad=1
+      continue
+    fi
+    scores=$("rules_${format//-/_}" "$root" <<<"$report")
+    # Only the files the branch touches: some tools measure the whole tree.
+    awk -F'\t' 'NR == FNR { want[$0] = 1; next } $1 in want' <(printf '%s\n' "${fl[@]}") - <<<"$scores"
+  done <<<"$plan"
+  [ "$bad" -eq 0 ]
 }

@@ -42,7 +42,7 @@ DEFAULTS='{
   "roles": {},
   "bestOf": { "n": 1 },
   "architecture": { "rules": [] },
-  "ratchet": { "patchCoverage": 80 },
+  "ratchet": { "patchCoverage": 80, "mutation": 60 },
   "performance": { "bundle": { "tolerance": "5kB", "budgets": {} } },
   "github": { "protection": "", "requiredChecks": true },
   "deploy": { "previews": "platform" },

@@ -92,6 +92,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `ratchet.lint.command` | the preset's | Lint command whose output the [ratchet](#ratchet-for-legacy-code) reads, in a machine format: ESLint (`--format json`), ruff (`--output-format json`), golangci-lint (`--out-format json`), clippy (`--message-format json`), or a list of `{ "file", "rule", "line" }`; the presets of node, python, go and rust have one, the generic preset none |
 | `ratchet.coverage.report` | the preset's | Path of the lcov or Cobertura report the ratchet reads (produced by the tests; the ratchet does not run them). `setup repo` sets it with `commands.coverage` (node `coverage/lcov.info`, python and go `coverage.xml`, rust `lcov.info`) unless the project already has a coverage command |
 | `ratchet.a11y.report` | `test-results/a11y` | Directory of the axe reports of the journey E2E tests, one JSON file per journey, written by the helper `presets/node/e2e/axe.ts`; the ratchet reads it for `a11y` |
+| `ratchet.mutation` | `60` | Mutation score (percent) a new logic file must reach in the tier 3 [mutation](#code-rules) step. A touched file never falls under its entry of the baseline, whatever this says. It blocks only in a project that has a ratchet baseline |
 | `ratchet.patchCoverage` | `80` | Percent of lines a new file must cover under the ratchet (0 to 100). It blocks only in a project that has a ratchet baseline (`.claude/ratchet-baseline.json`) |
 | `architecture.rules` | `[]` | Rules `check` enforces, see [Architecture rules](#architecture-rules): `{ "id", "forbidImport": { "from", "to" } \| "maxLines" \| "banned", "paths", "why" }` |
 | `rules.packs` | the preset's | Rule packs the `code rules` step of `check` runs on the diff, see [Code rules](#code-rules); `common` (the rules of every language) is always added |
@@ -923,7 +924,7 @@ plugin, `plugins/senior-mode/rules/<pack>.json`, with a `rules` list; the step r
 changes against the merge base (a match on a line the diff did not touch is never reported) and fails with
 `<file>:<line>: <rule-id>: <message> (fix: <fix>)`.
 
-A rule has an `id`, a `tier` (2; a tier 3 rule is not run by this step), a `kind` and a `fix` line, and may carry `ext` (the
+A rule has an `id`, a `tier` (2; a tier 3 rule is not run by this step, see `mutation` below), a `kind` and a `fix` line, and may carry `ext` (the
 file extensions it reads), `prodOnly` (test files are left out) and `skip` (globs it leaves out). A pack entry without them, or with
 an unknown `kind`, is a configuration error naming the pack and the entry. `kind` is `pattern` (an extended regular expression on
 each added line) or `tool` (an outside tool, its `run` command and the `format` of its report; a tool that is not installed fails
@@ -969,6 +970,15 @@ to a manifest and no file imports fails naming the package. Unused code that exi
 (node), vulture and deptry (python), staticcheck `U1000` and `go mod tidy -diff` (go), the `dead_code` warning of `cargo check` and
 cargo-udeps (rust). A tool that is not installed fails with `tool missing: <tool>`, its install command and the `rules.off.<id>` key.
 
+The packs of the node, python, go and rust presets also hold `mutation`, a tier 3 rule: in the heavy run (`check --tier 3`, started by `publish`
+as `senior-mode/heavy`, so the agent is not blocked and the merge waits for the status) the logic files the branch touches are measured by a
+mutation tool, [Stryker](https://stryker-mutator.io) (node), mutmut (python), gremlins (go) or cargo-mutants (rust), through an adapter that
+turns its report into a score per file (killed mutants over killed and survived ones). Tests, files the preset's `ext` does not list (JSX,
+Vue), the glue of the pack's `skip` globs (configuration, wiring, entry points, generated code) and `ui.paths` are not measured. The step
+exists in a project that has a [ratchet baseline](#ratchet-for-legacy-code), which holds the scores. A tool that is not installed fails with
+`tool missing: <tool>`, its install command and the `rules.off.mutation` key that turns the rule off (everywhere, or under the `paths` you
+give); a tool that prints no report fails `tool failed`.
+
 The `cycles` pack (opt-in, `"rules": { "packs": ["node", "cycles"] }`) runs `import-cycle` with dependency-cruiser (node) and
 import-linter (python): an import that the diff adds and that closes a cycle fails, naming the files of the cycle in order. A cycle
 that existed before the diff is never reported. Go (the compiler) and Rust (`forbidImport` rules) have no cycle rule here.
@@ -1008,6 +1018,14 @@ When the baseline exists, `check` runs the `ratchet` step (`senior-mode ratchet-
   a coverage entry or lowers a coverage floor fails. Raising a coverage floor is allowed: it only tightens the bar. A baseline the base
   branch does not have yet is the first freeze and is accepted.
 - An **untouched file** is never held to the bar, whatever it contains.
+
+The baseline may also hold a `mutation` section, `{ "files": { "src/a.ts": 70 } }`: the mutation score of a logic file, a percent. The tier 3 step
+`mutation` (`senior-mode mutation-check`, see [code rules](#code-rules)) measures the logic files the branch touches: a new file reaches
+`ratchet.mutation` (`src/n.ts: mutation score 55 of a new file, 60 required`), a touched file with an entry never falls under it
+(`src/a.ts: mutation score 62, the baseline says 70`), one above its entry is `baseline stale` until `check --update-baseline` raises it, and a
+touched file with no entry has no bar until the update records it. The update measures the touched files, so it runs the mutation tool; it
+refuses, writing nothing, when a file got worse, and says `ratchet: mutation: not measured: ...` when the tool is missing. A hand edit that
+lowers an entry fails like a lower coverage floor. `ratchet --init` does not run a mutation tool: entries come from `--update-baseline`.
 
 The baseline may also hold an `a11y` section, `{ "total": 3, "journeys": { "checkout": { "label": 3 } } }`: the serious and critical
 [axe](https://github.com/dequelabs/axe-core) violations a journey already has, counted per journey and rule. The journey E2E tests call

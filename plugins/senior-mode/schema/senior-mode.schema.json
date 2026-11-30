@@ -560,7 +560,8 @@
           "additionalProperties": false,
           "properties": { "report": { "type": "string", "minLength": 1, "description": "Directory of the axe reports the ratchet reads, one JSON file per journey (default test-results/a11y)." } }
         },
-        "patchCoverage": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percent of lines a new file must cover." }
+        "patchCoverage": { "type": "number", "minimum": 0, "maximum": 100, "description": "Percent of lines a new file must cover." },
+        "mutation": { "type": "number", "minimum": 0, "maximum": 100, "description": "Mutation score a new logic file must reach in the tier 3 run (default 60)." }
       }
     },
     "limits": {

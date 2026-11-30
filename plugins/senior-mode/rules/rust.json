@@ -87,6 +87,24 @@
       "okKey": "envModule",
       "message": "environment read outside the config module (rules.envModule names it)",
       "fix": "read it once in the config module (rules.envModule) and import the typed value"
+    },
+    {
+      "id": "mutation",
+      "tier": 3,
+      "kind": "tool",
+      "ext": [
+        "rs"
+      ],
+      "skip": [
+        "**/main.rs",
+        "**/build.rs",
+        "**/bin/**"
+      ],
+      "run": "cargo-mutants mutants $(printf -- '--file %s ' {files}) --output {out} >/dev/null; cat {out}/mutants.out/outcomes.json",
+      "format": "cargo-mutants",
+      "needs": "cargo-mutants",
+      "install": "cargo install cargo-mutants --locked",
+      "fix": "add tests that fail when the logic changes: mutants.out/missed.txt lists the missed mutants"
     }
   ]
 }

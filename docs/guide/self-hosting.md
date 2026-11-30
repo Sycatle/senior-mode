@@ -180,39 +180,33 @@ Then check what an unattended run depends on:
 
 ## 7. One unit per repository
 
-`senior-mode serve --install` writes a single `senior-mode-serve.service` per machine, without your
-proxy or toolchain paths. On a server, write a template unit once,
-`~/.config/systemd/user/senior-mode-serve@.service`:
-
-```ini
-[Unit]
-Description=senior-mode serve (%i)
-After=network-online.target
-
-[Service]
-Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-EnvironmentFile=%h/.config/senior-mode/serve.env
-EnvironmentFile=%h/.config/senior-mode/repos/%i.env
-ExecStart=/bin/bash -c 'cd "$SENIOR_MODE_REPO" && exec senior-mode serve'
-Restart=on-failure
-RestartSec=60
-KillMode=mixed
-TimeoutStopSec=660
-
-[Install]
-WantedBy=default.target
-```
-
-Add an `EnvironmentFile=` for a proxy if the server has one. `TimeoutStopSec` is `serve.grace` plus a
-minute. Then, per repository:
+In each clone, `senior-mode serve --install` writes the user unit `senior-mode-serve@<clone name>.service`
+(the name is the basename of the clone's root) with `WorkingDirectory=<clone root>`, and starts it. Two
+clones, `app` and `api`, get two units; two clones with the same basename cannot share the machine (the
+second install stops with `already serves <other clone>`). A machine-wide `senior-mode-serve.service` of an
+older version that serves this clone is replaced; one that serves another clone is left alone.
 
 ```bash
-mkdir -p ~/.config/senior-mode/repos
-echo "SENIOR_MODE_REPO=$HOME/work/<owner>/<repo>" > ~/.config/senior-mode/repos/<repo>.env
-chmod 600 ~/.config/senior-mode/repos/<repo>.env   # a GH_TOKEN of another owner goes here
-systemctl --user daemon-reload
-systemctl --user enable --now senior-mode-serve@<repo>.service
+cd ~/work/<owner>/<repo>
+senior-mode serve --install
 ```
+
+The unit restarts on failure, stops with `KillMode=mixed` and `TimeoutStopSec` of `serve.grace` plus a
+minute, and starts `serve` in a login shell (`bash -lc`), so your profile sets the `PATH` (mise shims, `~/.local/bin`). An
+environment a server needs (a proxy, a `GH_TOKEN` of another owner) goes in files listed by `serve.envFiles`
+in `.claude/senior-mode.local.json`, each written as an `EnvironmentFile=-<path>` line (`-`: a missing file is
+not an error):
+
+```json
+{ "serve": { "envFiles": ["~/.config/senior-mode/serve.env", "~/.config/senior-mode/repos/<repo>.env"] } }
+```
+
+```bash
+chmod 600 ~/.config/senior-mode/repos/<repo>.env   # a GH_TOKEN of another owner goes here
+```
+
+Run `senior-mode serve --install` again after you change `serve.envFiles` or `serve.grace`: the unit is
+rewritten. `senior-mode serve --uninstall` in the clone removes its unit and no other.
 
 Session slots are counted per repository: `autonomy.parallel` of 8 in two repositories is up to 16
 sessions at once. Split the budget the machine can hold in `.claude/senior-mode.local.json` of each clone,

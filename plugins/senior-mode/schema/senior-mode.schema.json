@@ -611,6 +611,7 @@
         },
         "include": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs of owner/name that bound the served set of a Project (spec 329, section 3): a repository that matches none is not served, and status does not list it (default [\"*\"])." },
         "exclude": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs of owner/name left out of the served set of a Project: a repository that matches one is not served and status does not list it (default [])." },
+        "envFiles": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Environment files of the unit written by serve --install, one EnvironmentFile=- line each (a missing file is not an error; ~ is the home directory): a proxy, a token of another owner." },
         "sharedPaths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Root files that parallel tickets each add to (package.json, README.md, a lockfile): a conflict on one is merged additively, or regenerated for a lockfile." }
       }
     },

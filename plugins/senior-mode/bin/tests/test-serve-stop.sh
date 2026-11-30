@@ -91,9 +91,9 @@ done
 grep -q 'issues/52/labels.*needs-human' "$GH_LOG" || fail "G: no needs-human on the ticket killed at the end of the grace: $(cat "$GH_LOG")"
 grep -q '^app-52 opus' "$CLAUDE_LOG" && fail "G: retried on Opus while stopping"
 
-# H: install and uninstall of the systemd user unit.
+# H: install and uninstall of the systemd user unit (one per clone: test-serve-install.sh).
 config '{}' '{"grace": 120}'
-unit=$XDG_CONFIG_HOME/systemd/user/senior-mode-serve.service
+unit=$XDG_CONFIG_HOME/systemd/user/senior-mode-serve@app.service
 : >"$SYS_LOG"
 (cd "$repo" && "$cli" serve --install) >"$work/out" 2>&1 || fail "H: install failed: $(cat "$work/out")"
 [ -f "$unit" ] || fail "H: no unit file at $unit"
@@ -103,19 +103,13 @@ grep -qx 'Restart=on-failure' "$unit" || fail "H: no restart on failure"
 grep -qx 'KillMode=mixed' "$unit" || fail "H: sessions would get the TERM too"
 grep -qx 'TimeoutStopSec=180' "$unit" || fail "H: stop timeout is not the grace plus a minute: $(cat "$unit")"
 grep -qx 'WantedBy=default.target' "$unit" || fail "H: no [Install] target"
-grep -qx -- '--user enable --now senior-mode-serve.service' "$SYS_LOG" || fail "H: not enabled: $(cat "$SYS_LOG")"
+grep -qx -- '--user enable --now senior-mode-serve@app.service' "$SYS_LOG" || fail "H: not enabled: $(cat "$SYS_LOG")"
 grep -q 'enable-linger tester' "$work/out" || fail "H: no linger warning: $(cat "$work/out")"
 (cd "$repo" && "$cli" serve --install) >"$work/out" 2>&1 || fail "H: second install failed: $(cat "$work/out")"
-other="$work/other"
-git init -q -b main "$other"
-mkdir -p "$other/.claude"
-cp "$repo/.claude/senior-mode.json" "$other/.claude/"
-(cd "$other" && "$cli" serve --install) >"$work/out" 2>&1 && fail "H: a second repository took the unit"
-grep -q "already serves $repo" "$work/out" || fail "H: the conflict is not said: $(cat "$work/out")"
 : >"$SYS_LOG"
 (cd "$repo" && "$cli" serve --uninstall) >"$work/out" 2>&1 || fail "H: uninstall failed: $(cat "$work/out")"
 [ ! -e "$unit" ] || fail "H: unit file still there"
-grep -qx -- '--user disable --now senior-mode-serve.service' "$SYS_LOG" || fail "H: not disabled: $(cat "$SYS_LOG")"
+grep -qx -- '--user disable --now senior-mode-serve@app.service' "$SYS_LOG" || fail "H: not disabled: $(cat "$SYS_LOG")"
 (cd "$repo" && "$cli" serve --uninstall) >"$work/out" 2>&1 || fail "H: second uninstall failed"
 grep -q 'Nothing installed' "$work/out" || fail "H: second uninstall did not say so: $(cat "$work/out")"
 touch "$FIX/no-systemd"

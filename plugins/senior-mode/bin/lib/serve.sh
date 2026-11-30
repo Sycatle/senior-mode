@@ -322,17 +322,23 @@ serve_loop() {
 }
 
 # senior-mode serve [--install | --uninstall | --resume]: without an option, the daemon loop of ADR 0017 in
-# this repository. --install runs it as the systemd user unit senior-mode-serve.service (restarts on failure;
-# TERM, which is what `systemctl --user stop` sends to the main process only, stops the launching and gives the
-# sessions serve.grace seconds before they are killed), --uninstall removes the unit, --resume lifts the
-# circuit breaker's pause.
+# this repository. --install runs it as the systemd user unit senior-mode-serve@<clone name>.service, one per clone
+# (restarts on failure; TERM, which is what `systemctl --user stop` sends to the main process only, stops the launching
+# and gives the sessions serve.grace seconds before they are killed; serve.envFiles are its EnvironmentFile= lines),
+# --uninstall removes the unit of this clone, --resume lifts the circuit breaker's pause. The machine-wide unit of
+# before #571, senior-mode-serve.service, is replaced when it serves this clone and left alone otherwise.
 serve() {
-  local common dir unit=senior-mode-serve.service root grace file me other
+  local common dir name unit root grace file me other legacy old env f gone
   [ $# -le 1 ] || usage
   common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "not inside a git repository"
   dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
   root=$(dirname "$common")
+  name=$(basename "$root")
+  unit=senior-mode-serve@$name.service
   file=$dir/$unit
+  legacy=$dir/senior-mode-serve.service
+  old=""
+  [ "$(sed -n 's/^WorkingDirectory=//p' "$legacy" 2>/dev/null)" != "$root" ] || old=$legacy
   case ${1:-} in
     "")
       # The daemon reads the customization from the base branch, never from a pull request's head (config.sh).
@@ -354,6 +360,13 @@ serve() {
       if ! { command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; }; then
         die "serve --install needs systemd user services (systemctl --user); start senior-mode serve yourself otherwise"
       fi
+      [[ $name != *[!A-Za-z0-9_.-]* ]] || die "serve: the clone's name '$name' cannot be an instance of a unit (letters, digits, _ . - only)"
+      env=""
+      while IFS= read -r f; do
+        f=${f/#\~/$HOME}
+        [[ $f != *[\'\"\\%\$\`]* ]] || die "serve: serve.envFiles holds a path with a quote, a backslash, % or \$, which a unit cannot carry"
+        env+="EnvironmentFile=-$f"$'\n'
+      done < <(config_effective 2>/dev/null | jq -r '(.serve.envFiles // [])[] | strings')
       [[ $root$SELF != *[\'\"\\%\$\`]* ]] || die "serve: a path holds a quote, a backslash, % or \$, which a unit cannot carry"
       grace=$(serve_int serve.grace 0)
       other=$(sed -n 's/^WorkingDirectory=//p' "$file" 2>/dev/null) || other=""
@@ -367,7 +380,7 @@ Description=senior-mode serve in $root
 
 [Service]
 WorkingDirectory=$root
-ExecStart=/bin/bash -lc "exec '$SELF' serve"
+${env}ExecStart=/bin/bash -lc "exec '$SELF' serve"
 Restart=on-failure
 RestartSec=60
 KillMode=mixed
@@ -377,6 +390,12 @@ TimeoutStopSec=$((grace + 60))
 WantedBy=default.target
 UNIT
       systemctl --user daemon-reload
+      if [ -n "$old" ]; then
+        systemctl --user disable --now senior-mode-serve.service >/dev/null 2>&1 || true
+        rm -f "$old"
+        systemctl --user daemon-reload
+        echo "replaced: the machine-wide unit senior-mode-serve.service, which served this clone, by $unit"
+      fi
       systemctl --user enable --now "$unit" || die "systemctl --user could not enable $unit"
       echo "installed: systemd user service $unit in $root; logs: journalctl --user -u $unit"
       me=${USER:-$(id -un)}
@@ -385,13 +404,18 @@ UNIT
       fi
       ;;
     --uninstall)
-      if [ -e "$file" ]; then
-        if command -v systemctl >/dev/null; then systemctl --user disable --now "$unit" >/dev/null 2>&1 || true; fi
-        rm -f "$file"
-        if command -v systemctl >/dev/null; then systemctl --user daemon-reload >/dev/null 2>&1 || true; fi
-        echo "removed: the systemd user service $unit"
-      else
+      gone=false
+      for f in "$file" $old; do
+        [ -e "$f" ] || continue
+        if command -v systemctl >/dev/null; then systemctl --user disable --now "$(basename "$f")" >/dev/null 2>&1 || true; fi
+        rm -f "$f"
+        gone=true
+        echo "removed: the systemd user service $(basename "$f")"
+      done
+      if [ "$gone" = false ]; then
         echo "Nothing installed: no $unit."
+      elif command -v systemctl >/dev/null; then
+        systemctl --user daemon-reload >/dev/null 2>&1 || true
       fi
       ;;
     *) usage ;;

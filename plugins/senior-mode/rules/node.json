@@ -101,6 +101,35 @@
       "okKey": "envModule",
       "message": "environment read outside the config module (rules.envModule names it)",
       "fix": "read it once in the config module (rules.envModule) and import the typed value"
+    },
+    {
+      "id": "mutation",
+      "tier": 3,
+      "kind": "tool",
+      "ext": [
+        "ts",
+        "js",
+        "mjs",
+        "cjs",
+        "mts",
+        "cts"
+      ],
+      "skip": [
+        "**/*.d.ts",
+        "**/*.config.*",
+        "**/*.stories.*",
+        "**/pages/**",
+        "**/components/**",
+        "**/app/**/page.*",
+        "**/app/**/layout.*",
+        "**/index.*",
+        "**/main.*"
+      ],
+      "run": "stryker run --mutate {files} --reporters json --jsonReporter.fileName {out}/mutation.json >/dev/null; cat {out}/mutation.json",
+      "format": "stryker",
+      "needs": "stryker",
+      "install": "npm install -g @stryker-mutator/core",
+      "fix": "add tests that fail when the logic changes: each surviving mutant in the Stryker report names a line no test pins"
     }
   ]
 }

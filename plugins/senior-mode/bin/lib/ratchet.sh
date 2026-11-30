@@ -181,6 +181,7 @@ ratchet_baseline_errors() {
     def a11yok: type == "object" and (.total | type) == "number" and (.journeys | type) == "object"
       and ([.journeys[] | type == "object" and ([.[] | cnt] | all)] | all);
     def bundleok: type == "object" and ([.[] | cnt] | all);
+    def mutok: type == "object" and (.files | type) == "object" and ([.files[] | type == "number" and . >= 0 and . <= 100] | all);
     if type != "object" or .version != 1 then "must be an object with \"version\": 1"
     elif (.lint != null and (.lint | lintok | not))
       then "lint must be {\"total\": n, \"files\": {\"<file>\": {\"<rule>\": n}}}, counts of at least 1"
@@ -190,11 +191,14 @@ ratchet_baseline_errors() {
       then "a11y must be {\"total\": n, \"journeys\": {\"<journey>\": {\"<rule>\": n}}}, counts of at least 1"
     elif (.bundle != null and (.bundle | bundleok | not))
       then "bundle must be {\"<route>\": gzip bytes}, whole numbers of at least 1"
+    elif (.mutation != null and (.mutation | mutok | not))
+      then "mutation must be {\"files\": {\"<file>\": percent}}, percents from 0 to 100"
     else empty end' <<<"$1" 2>/dev/null || echo "is not valid JSON"
 }
 
 # What a hand edit of the baseline $1 does against the one of the base branch $2 (JSON), one problem per line: a
-# count that rises, a file or rule that enters, a coverage that falls, a route that grows (a new route may enter). Nothing when it only improves.
+# count that rises, a file or rule that enters, a coverage or a mutation score that falls, a route that grows (a new route or
+# a new mutation entry may enter). Nothing when it only improves.
 # shellcheck disable=SC2016 # a jq program, not shell
 ratchet_baseline_worse() {
   jq -rn --argjson n "$1" --argjson o "$2" '
@@ -206,6 +210,7 @@ ratchet_baseline_worse() {
           else .value | to_entries[] | select(.value > ($of[$f][.key] // 0))
             | "lint: \($f) \(.key) rises from \($of[$f][.key] // 0) to \(.value)" end),
       (($n.bundle // {}) | to_entries[] | select($ob[.key] != null and .value > $ob[.key]) | "bundle: \(.key) rises from \($ob[.key]) to \(.value)"),
+      (($n.mutation.files // {}) | to_entries[] | select(($o.mutation.files // {})[.key] != null and .value < $o.mutation.files[.key]) | "mutation: \(.key) falls from \($o.mutation.files[.key]) to \(.value)"),
       (if (($n.a11y.total // 0) > ($o.a11y.total // 0)) then "a11y.total rises from \($o.a11y.total // 0) to \($n.a11y.total)" else empty end),
       ($na | to_entries[] | .key as $j
         | if ($oa | has($j) | not) then "a11y: \($j) enters the baseline"
@@ -339,11 +344,56 @@ ratchet_check() {
   [ -z "$bad" ] || { printf '%s' "$bad"; return 1; }
 }
 
+# Whether the heavy tier has a mutation step in the project at $1: a ratchet baseline, and a logic file the branch touches that a
+# mutation rule of the project's packs measures (#495).
+mutation_applies() {
+  [ -f "$1/$RATCHET_FILE" ] && [ -n "$(rules_mutation_plan "$1")" ]
+}
+
+# Whether the number $1 is below the number $2.
+ratchet_below() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 < b + 0) }'; }
+
+# The mutation score as a check (`senior-mode mutation-check`, tier 3, #495, spec 471 §4): the logic files the branch touches are
+# measured by the tool of the project's mutation rule (tests, UI and glue are not). A new file meets `ratchet.mutation` (default 60),
+# a touched file never falls under its entry of the baseline (`mutation.files`), and one above its entry is `baseline stale` until
+# `check --update-baseline`. A touched file with no entry has no bar; with no baseline the step does not run (ADR 0034), as patch
+# coverage. A tool that is not installed fails with `tool missing`, naming the install command.
+mutation_check() {
+  local root base baseline errs b mb min scores f s entry bad="" stale="" added
+  local -A new=()
+  root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
+  base=$root/$RATCHET_FILE
+  [ -f "$base" ] || { echo "skipped: no $RATCHET_FILE (no baseline: nothing to hold a mutation score to)"; return 0; }
+  baseline=$(cat "$base")
+  errs=$(ratchet_baseline_errors "$baseline")
+  [ -z "$errs" ] || { echo "configuration error: $RATCHET_FILE $errs"; return 1; }
+  b=$(default_branch) && mb=$(git merge-base "$b" HEAD) || { echo "skipped: no base branch to compare with"; return 0; }
+  [ -n "$(rules_mutation_plan "$root")" ] || { echo "skipped: no logic file touched"; return 0; }
+  while IFS= read -r added; do new[$added]=1; done < <(git -C "$root" -c core.quotePath=false diff --name-only --diff-filter=A --no-renames "$mb"
+    git -C "$root" -c core.quotePath=false ls-files --others --exclude-standard)
+  min=$(config_get ratchet.mutation 2>/dev/null) || min=60
+  scores=$(rules_mutation_measure "$root") || { printf '%s\n' "$scores"; return 1; }
+  while IFS=$'\t' read -r f s; do
+    [ -n "$f" ] || continue
+    echo "mutation: $f $s"
+    entry=$(jq -r --arg f "$f" '.mutation.files[$f] // empty' <<<"$baseline")
+    if [ -n "${new[$f]:-}" ] && ratchet_below "$s" "$min"; then
+      bad+="$f: mutation score $s of a new file, $min required"$'\n'
+    elif [ -n "$entry" ] && ratchet_below "$s" "$entry"; then
+      bad+="$f: mutation score $s, the baseline says $entry"$'\n'
+    elif [ -n "$entry" ] && ratchet_below "$entry" "$s"; then
+      stale+="$f: mutation score $s, the baseline says $entry"$'\n'
+    fi
+  done <<<"$scores"
+  [ -z "$stale" ] || bad+="baseline stale: run senior-mode check --update-baseline"$'\n'"$(sed 's/^/  /' <<<"${stale%$'\n'}")"$'\n'
+  [ -z "$bad" ] || { printf '%s' "$bad"; return 1; }
+}
+
 # `check --update-baseline` for the ratchet: lowers a lint entry to what is left (deleting it at zero) and raises a
 # coverage entry to what is measured, from the tree. Refuses, writing nothing, when a file got worse or a finding is
 # not in the baseline.
 ratchet_update() {
-  local root base baseline findings cov="" a11y out bad bun
+  local root base baseline findings cov="" a11y out bad bun mut
   root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
   base=$root/$RATCHET_FILE
   baseline=$(cat "$base")
@@ -395,6 +445,19 @@ ratchet_update() {
       out=$(jq -c --argjson m "$bun" '.bundle as $o | .bundle = ($o + ($m | with_entries(.value = ([.value.size, ($o[.key] // .value.size)] | min))))' <<<"$out")
     else
       echo "ratchet: bundle: not measured: $bun"
+    fi
+  fi
+  if jq -e '.mutation != null' <<<"$baseline" >/dev/null || mutation_applies "$root"; then
+    if mut=$(rules_mutation_measure "$root"); then
+      if [ -n "$mut" ]; then
+        mut=$(jq -Rn '[inputs | split("\t") | {key: .[0], value: (.[1] | tonumber)}] | from_entries' <<<"$mut")
+        bad=$(jq -rn --argjson b "$baseline" --argjson m "$mut" '$m | to_entries[] | select($b.mutation.files[.key] != null and .value < $b.mutation.files[.key])
+          | "\(.key): mutation score \(.value), the baseline says \($b.mutation.files[.key])"')
+        [ -z "$bad" ] || { printf 'ratchet baseline: refused, a file got worse:\n%s\n' "$bad" | sed '2,$s/^/  /'; return 1; }
+        out=$(jq -c --argjson m "$mut" '(.mutation.files // {}) as $o | .mutation.files = ($o + ($m | with_entries(.value = ([.value, ($o[.key] // 0)] | max))))' <<<"$out")
+      fi
+    else
+      echo "ratchet: mutation: not measured: $mut"
     fi
   fi
   jq '.' <<<"$out" >"$base.tmp" && mv "$base.tmp" "$base"

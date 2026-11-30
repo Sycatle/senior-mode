@@ -1386,5 +1386,75 @@ run6 check || fail "#876: full check fails: $(cat "$work/out")"
 # paths is part of the schema.
 run6 config validate || fail "#876: paths rejected by the schema: $(cat "$work/out")"
 
+# The mutation score in tier 3 (#495, spec 471 §4): the step runs with --tier 3 and not in the push gate, its failure names the file and
+# both scores, and publish starts the heavy run for it: senior-mode/heavy is pending at once, the merge waits for the status.
+repo="$work/repo495"
+git init -q -b main "$repo"
+git -C "$repo" remote add origin https://github.com/acme/app.git
+mkdir -p "$repo/.claude" "$repo/src" "$work/mut495" "$work/rules495"
+cp "$(dirname "$cli")/../rules/node.json" "$work/rules495/node.json"
+export SENIOR_MODE_RULES_DIR=$work/rules495 MUT_REPORT=$work/mut495/report MUT_LOG=$work/mut495/log MUT_SLEEP=0
+cat >"$work/mut495/stryker" <<'SH'
+#!/usr/bin/env bash
+echo "start $*" >>"$MUT_LOG"
+sleep "$MUT_SLEEP"
+while [ $# -gt 0 ]; do [ "$1" != --jsonReporter.fileName ] || cp "$MUT_REPORT" "$2"; shift; done
+echo done >>"$MUT_LOG"
+SH
+chmod +x "$work/mut495/stryker"
+export PATH="$work/mut495:$PATH"
+# mrep <killed> <survived>: the report of src/a.ts.
+mrep() { jq -n --argjson k "$1" --argjson s "$2" '{files: {"src/a.ts": {mutants: (([range($k)] | map({status: "Killed"})) + ([range($s)] | map({status: "Survived"})))}}}' >"$MUT_REPORT"; }
+config '{"audit": false, "preset": "node", "checks": [{"name": "lint", "run": "true"}], "rules": {"packs": ["node"]}}'
+printf 'export const a = 1;\n' >"$repo/src/a.ts"
+printf '{"version": 1, "mutation": {"files": {"src/a.ts": 70}}}\n' >"$repo/.claude/ratchet-baseline.json"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "chore: base"
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git -C "$repo" switch -q -c feat/495-mutation
+printf 'export const a = 2;\n' >"$repo/src/a.ts"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -qam "feat: change a"
+: >"$MUT_LOG"
+mrep 62 38
+run check --tier 3 && fail "M: a score from 70 to 62 passes the tier 3 run"
+grep -q '^FAIL  mutation' "$work/out" || fail "M: the failing step is not named: $(cat "$work/out")"
+grep -qF "src/a.ts: mutation score 62, the baseline says 70" "$work/out" || fail "M: file and both scores not named: $(cat "$work/out")"
+mrep 7 3
+run check --tier 3 || fail "M: a score of 70 fails the tier 3 run: $(cat "$work/out")"
+grep -q '^ok    mutation' "$work/out" || fail "M: the mutation step did not run in tier 3: $(cat "$work/out")"
+: >"$MUT_LOG"
+run check || fail "M: the push gate fails: $(cat "$work/out")"
+grep -q 'mutation' "$work/out" && fail "M: the push gate runs the mutation step: $(cat "$work/out")"
+[ ! -s "$MUT_LOG" ] || fail "M: the push gate ran the mutation tool: $(cat "$MUT_LOG")"
+# A tier 3 run in a project with no ratchet baseline has no mutation step.
+git -C "$repo" rm -q --cached .claude/ratchet-baseline.json && mv "$repo/.claude/ratchet-baseline.json" "$work/mut495/baseline"
+run check --tier 3 || fail "M: tier 3 with no baseline fails: $(cat "$work/out")"
+grep -q 'mutation' "$work/out" && fail "M: a project with no baseline has a mutation step: $(cat "$work/out")"
+git -C "$repo" reset -q --hard && mv "$work/mut495/baseline" "$repo/.claude/ratchet-baseline.json"
+git -C "$repo" status --short | grep -q . && fail "M: the fixture is dirty: $(git -C "$repo" status --short)"
+# The tier 3 run is detached: publish returns at once with senior-mode/heavy pending, the merge waits for the status.
+export XDG_DATA_HOME="$work/xdg495"
+run check || fail "M: $(cat "$work/out")"
+: >"$GH_LOG"
+: >"$MUT_LOG"
+MUT_SLEEP=10
+t0=$(date +%s)
+run publish || fail "M: publish fails with a mutation step in tier 3: $(cat "$work/out")"
+[ $(($(date +%s) - t0)) -lt 10 ] || fail "M: publish waited for the mutation run"
+grep -q -- "statuses/$(sha) -f state=pending -f context=senior-mode/heavy" "$GH_LOG" || fail "M: senior-mode/heavy is not pending at once: $(cat "$GH_LOG")"
+grep -q '^done' "$MUT_LOG" && fail "M: the mutation run was over when publish returned"
+hwait success || fail "M: senior-mode/heavy does not become success: $(cat "$GH_LOG")"
+grep -q '^done' "$MUT_LOG" || fail "M: the heavy run ended before the mutation tool"
+# A lowered score is the heavy status failure, naming the step.
+MUT_SLEEP=0
+mrep 62 38
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "chore: again"
+run check || fail "M: $(cat "$work/out")"
+: >"$GH_LOG"
+run publish || fail "M: $(cat "$work/out")"
+hwait failure || fail "M: a lowered score does not set failure: $(cat "$GH_LOG")"
+grep -q -- "statuses/$(sha) -f state=failure -f context=senior-mode/heavy -f description=failed: mutation" "$GH_LOG" || fail "M: failure does not name the step: $(cat "$GH_LOG")"
+
 [ "$failures" -eq 0 ] && echo "check: all cases pass"
 exit "$failures"

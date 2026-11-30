@@ -482,4 +482,165 @@ for p in go rust; do
   lacks "tool missing" "$p has no cycle rule"
 done
 
+# Mutation score of the logic files a diff touches (#495, spec 471 §4), tier 3: `senior-mode mutation-check`. The four tools are
+# stubbed by scripts that print the report `mrep <tool> <file>:<killed>:<survived>...` wrote, and log their arguments.
+mrepo=$work/mrepo
+mlog=$work/mut.log
+mbin=$work/mbin
+mkdir -p "$mbin" "$mrepo/src/ui" "$mrepo/.claude" "$mrepo/pkg" "$mrepo/cmd"
+export MUT_REPORT=$work/mut-report MUT_LOG=$mlog
+cat >"$mbin/stryker" <<'SH'
+#!/usr/bin/env bash
+echo "stryker $*" >>"$MUT_LOG"
+while [ $# -gt 0 ]; do [ "$1" != --jsonReporter.fileName ] || cp "$MUT_REPORT" "$2"; shift; done
+SH
+cat >"$mbin/mutmut" <<'SH'
+#!/usr/bin/env bash
+echo "mutmut $*" >>"$MUT_LOG"
+[ "$1" != junitxml ] || cat "$MUT_REPORT"
+SH
+cat >"$mbin/gremlins" <<'SH'
+#!/usr/bin/env bash
+echo "gremlins $*" >>"$MUT_LOG"
+while [ $# -gt 0 ]; do [ "$1" != --output ] || cp "$MUT_REPORT" "$2"; shift; done
+SH
+cat >"$mbin/cargo-mutants" <<'SH'
+#!/usr/bin/env bash
+echo "cargo-mutants $*" >>"$MUT_LOG"
+while [ $# -gt 0 ]; do [ "$1" != --output ] || { mkdir -p "$2/mutants.out"; cp "$MUT_REPORT" "$2/mutants.out/outcomes.json"; }; shift; done
+SH
+chmod +x "$mbin"/*
+# mrep <tool> <file>:<killed>:<survived>...: the report of the tool, in its own format.
+mrep() {
+  local tool=$1 spec f k s n
+  shift
+  if [ "$tool" = mutmut ]; then
+    {
+      printf '<?xml version="1.0"?><testsuites><testsuite name="mutmut">\n'
+      for spec in "$@"; do
+        IFS=: read -r f k s <<<"$spec"
+        for ((n = 0; n < k; n++)); do printf '<testcase classname="%s" file="%s" line="%s" name="mutmut %s:%s"/>\n' "$f" "$f" "$n" "$f" "$n"; done
+        for ((n = 0; n < s; n++)); do printf '<testcase classname="%s" file="%s" line="%s" name="mutmut %s:s%s"><failure message="Survived"/></testcase>\n' "$f" "$f" "$n" "$f" "$n"; done
+      done
+      printf '</testsuite></testsuites>\n'
+    } >"$MUT_REPORT"
+    return
+  fi
+  printf '%s\n' "$@" | jq -Rn --arg t "$tool" '
+    def rep(k; v): [range(k)] | map(v);
+    [inputs | split(":") | {f: .[0], k: (.[1] | tonumber), s: (.[2] | tonumber)}] as $s
+    | if $t == "stryker" then
+        {files: ($s | map({key: .f, value: {language: "typescript", mutants: (rep(.k; {status: "Killed"}) + rep(.s; {status: "Survived"}) + [{status: "CompileError"}, {status: "Ignored"}])}}) | from_entries)}
+      elif $t == "gremlins" then
+        {files: ($s | map({file_name: .f, mutations: (rep(.k; {status: "KILLED"}) + rep(.s; {status: "LIVED"}) + [{status: "NOT VIABLE"}])}))}
+      else
+        {outcomes: ([{scenario: "Baseline", summary: "Success"}] + ($s | map(.f as $f | rep(.k; {scenario: {Mutant: {file: $f}}, summary: "CaughtMutant"}) + rep(.s; {scenario: {Mutant: {file: $f}}, summary: "MissedMutant"}) + [{scenario: {Mutant: {file: $f}}, summary: "Unviable"}]) | add))}
+      end' >"$MUT_REPORT"
+}
+repo=$mrepo
+git init -q -b main "$repo"
+mkdir -p "$repo/src/ui" "$repo/pkg" "$repo/cmd"
+for f in src/a.ts src/a.test.ts src/Page.tsx src/app.config.ts src/ui/menu.ts src/old.ts pkg/a.py pkg/test_a.py pkg/__init__.py a.go a_test.go cmd/main.go lib.rs; do
+  printf 'x\n' >"$repo/$f"
+done
+# mset <preset> [config members]: the configuration of the project, the shipped pack of the preset.
+mset() { config '{"audit": false, "preset": "'"$1"'", "checks": [{"name": "lint", "run": "true"}], "rules": {"packs": ["'"$1"'"]}'"${2:+, $2}"'}'; }
+mset node
+printf '{"version": 1}\n' >"$repo/.claude/ratchet-baseline.json"
+g add -A && g commit -q -m "chore: base"
+g checkout -q -b feat
+export SENIOR_MODE_RULES_DIR=$real_rules
+mrun() { PATH=$mbin:$PATH run mutation-check; }
+touch_all() { for f in "$@"; do printf 'y\n' >>"$repo/$f"; done; }
+
+# Stryker: the files the branch touches are measured, one score per file; tests, UI and glue are not measured.
+touch_all src/a.ts src/a.test.ts src/Page.tsx src/app.config.ts
+mset node '"ui": {"paths": ["src/ui/**"]}'
+touch_all src/ui/menu.ts
+mrep stryker src/a.ts:7:3
+: >"$mlog"
+mrun || fail "a touched logic file with a score above the bar fails: $(out)"
+has "mutation: src/a.ts 70" "stryker score"
+grep -qF "src/a.ts" "$mlog" || fail "the logic file is not measured: $(cat "$mlog")"
+for f in src/a.test.ts src/Page.tsx src/app.config.ts src/ui/menu.ts; do
+  ! grep -qF "$f" "$mlog" || fail "$f is measured: $(cat "$mlog")"
+  lacks "$f" "$f is not reported"
+done
+# A score is the killed over the killed and the survived: compile errors and ignored mutants do not count (1 of 3: 33.3).
+mrep stryker src/a.ts:1:2
+mrun || fail "a legacy file with no entry in the baseline fails: $(out)"
+has "mutation: src/a.ts 33.3" "the score of a mutant set with compile errors"
+mrep stryker src/a.ts:7:3
+
+# No file measured: nothing runs, the run passes.
+g reset -q --hard
+touch_all src/a.test.ts src/Page.tsx
+: >"$mlog"
+mrun || fail "a diff with no logic file fails: $(out)"
+has "skipped: no logic file touched" "nothing to measure"
+[ ! -s "$mlog" ] || fail "the tool ran with no logic file: $(cat "$mlog")"
+
+# The other three adapters, each on its preset.
+g reset -q --hard
+mset python
+touch_all pkg/a.py pkg/test_a.py pkg/__init__.py
+mrep mutmut pkg/a.py:8:2
+: >"$mlog"
+mrun || fail "mutmut: $(out)"
+has "mutation: pkg/a.py 80" "mutmut score"
+grep -qF "pkg/a.py" "$mlog" || fail "mutmut does not get the file: $(cat "$mlog")"
+! grep -qE "test_a|__init__" "$mlog" || fail "mutmut measures a test or glue file: $(cat "$mlog")"
+g reset -q --hard
+mset go
+touch_all a.go a_test.go cmd/main.go
+mrep gremlins a.go:3:1 a_test.go:0:5 cmd/main.go:0:5
+mrun || fail "gremlins: $(out)"
+has "mutation: a.go 75" "gremlins score"
+lacks "a_test.go" "gremlins: a test file is not reported"
+lacks "cmd/main.go" "gremlins: glue is not reported"
+g reset -q --hard
+mset rust
+touch_all lib.rs
+mrep cargo-mutants lib.rs:2:1
+: >"$mlog"
+mrun || fail "cargo-mutants: $(out)"
+has "mutation: lib.rs 66.7" "cargo-mutants score"
+grep -qF -- "--file lib.rs" "$mlog" || fail "cargo-mutants does not get --file: $(cat "$mlog")"
+
+# The tool is not installed: tool missing, the install command and the rules.off key, never a silent pass.
+for t in node:stryker:"npm install -g @stryker-mutator/core" python:mutmut:"pip install mutmut" go:gremlins:"go install github.com/go-gremlins/gremlins/cmd/gremlins@latest" rust:cargo-mutants:"cargo install cargo-mutants --locked"; do
+  IFS=: read -r p tool inst <<<"$t"
+  g reset -q --hard
+  mset "$p"
+  case $p in node) touch_all src/a.ts ;; python) touch_all pkg/a.py ;; go) touch_all a.go ;; rust) touch_all lib.rs ;; esac
+  PATH=/usr/bin:/bin run mutation-check && fail "a missing $tool passes"
+  has "tool missing: $tool" "missing $tool"
+  has "$inst" "install command of $tool"
+  has "rules.off.mutation" "off key of $tool"
+done
+
+# rules.off.mutation with a why and paths turns it off under them only; the pack's own listing names it.
+g reset -q --hard
+config '{"audit": false, "preset": "node", "checks": [{"name": "lint", "run": "true"}], "rules": {"packs": ["node"], "off": {"mutation": {"why": "generated code", "paths": ["src/gen/**"]}}}}'
+mkdir -p "$repo/src/gen"
+printf 'g\n' >"$repo/src/gen/g.ts"
+touch_all src/a.ts
+mrep stryker src/a.ts:7:3 src/gen/g.ts:0:9
+: >"$mlog"
+mrun || fail "a rule off under src/gen fails: $(out)"
+! grep -qF "src/gen/g.ts" "$mlog" || fail "an off path is measured: $(cat "$mlog")"
+config '{"audit": false, "preset": "node", "checks": [{"name": "lint", "run": "true"}], "rules": {"packs": ["node"], "off": {"mutation": {"why": "no stryker here"}}}}'
+: >"$mlog"
+PATH=/usr/bin:/bin run mutation-check || fail "a rule off everywhere fails: $(out)"
+[ ! -s "$mlog" ] || fail "an off rule ran the tool"
+rm -rf "$repo/src/gen"
+
+# The tool prints nothing: tool failed, never a pass.
+g reset -q --hard
+mset node
+touch_all src/a.ts
+: >"$MUT_REPORT"
+mrun && fail "an empty report passes"
+has "tool failed: stryker printed no report (mutation)" "empty report"
+
 [ "$failures" -eq 0 ] && echo "ok: rules" || exit 1

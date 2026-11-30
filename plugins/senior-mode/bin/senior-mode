@@ -345,6 +345,10 @@ case "${1:-}" in
     [ $# -eq 1 ] || usage
     ratchet_check
     ;;
+  mutation-check)
+    [ $# -eq 1 ] || usage
+    mutation_check
+    ;;
   rules-check)
     [ $# -eq 1 ] || usage
     rules_check

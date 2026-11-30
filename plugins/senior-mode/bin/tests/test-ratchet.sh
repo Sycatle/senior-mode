@@ -333,5 +333,118 @@ run ratchet-check || fail "a new file at 0% coverage blocks without a baseline: 
 grep -q "^skipped: no .claude/ratchet-baseline.json" "$work/out" || fail "the missing baseline is not said: $(out)"
 reset
 
+# Mutation score (#495, spec 471 §4), tier 3: `senior-mode mutation-check` against the `mutation` section of the baseline, with
+# stryker stubbed by a script that prints the report of MUT_REPORT.
+mbin=$work/mbin
+mkdir -p "$mbin"
+cat >"$mbin/stryker" <<'SH'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" != --jsonReporter.fileName ] || cp "$MUT_REPORT" "$2"; shift; done
+SH
+chmod +x "$mbin/stryker"
+export MUT_REPORT=$work/mut-report
+# Only the node pack: the shared `common` one runs tools that are not installed here.
+mkdir -p "$work/mrules"
+cp "$(dirname "$cli")/../rules/node.json" "$work/mrules/node.json"
+export SENIOR_MODE_RULES_DIR=$work/mrules
+# mrep <file>:<killed>:<survived>...: the stryker report.
+mrep() {
+  printf '%s\n' "$@" | jq -Rn '[inputs | split(":") | {f: .[0], k: (.[1] | tonumber), s: (.[2] | tonumber)}]
+    | {files: (map({key: .f, value: {mutants: (([range(.k)] | map({status: "Killed"})) + ([range(.s)] | map({status: "Survived"})))}}) | from_entries)}' >"$MUT_REPORT"
+}
+mrun() { PATH=$mbin:$PATH run "$@"; }
+mconfig() { # [extra members]
+  printf '{"audit": false, "preset": "node", "checks": [{"name": "lint", "run": "true"}], "rules": {"packs": ["node"]}%s}\n' "${1:+, $1}" >"$repo/.claude/senior-mode.json"
+}
+mbaseline() { printf '{"version": 1, "mutation": {"files": %s}}\n' "$1" >"$repo/.claude/ratchet-baseline.json"; }
+reset
+mconfig
+mbaseline '{"src/a.ts": 70}'
+g add -A && g commit -q -m "chore: mutation baseline"
+printf 'const other = 1;\n' >"$repo/src/legacy.ts"
+g add -A && g commit -q -m "chore: a legacy file with no entry"
+
+# A touched logic file from 70 to 62 fails naming the file and both scores; at 70 it passes.
+sed -i '25s/1/2/' "$repo/src/a.ts"
+mrep src/a.ts:62:38
+mrun mutation-check && fail "a score from 70 to 62 passes"
+grep -qF "src/a.ts: mutation score 62, the baseline says 70" "$work/out" || fail "file and both scores not named: $(out)"
+mrep src/a.ts:7:3
+mrun mutation-check || fail "a score equal to its entry fails: $(out)"
+grep -qF "mutation: src/a.ts 70" "$work/out" || fail "the measured score is not said: $(out)"
+
+# A touched file better than its entry is stale until `check --update-baseline` raises the entry.
+mrep src/a.ts:75:25
+mrun mutation-check && fail "a better score does not make the baseline stale"
+grep -qF "baseline stale: run senior-mode check --update-baseline" "$work/out" || fail "stale not said: $(out)"
+grep -qF "src/a.ts: mutation score 75, the baseline says 70" "$work/out" || fail "stale file and scores not named: $(out)"
+mrun check --update-baseline || fail "update-baseline fails: $(out)"
+[ "$(jq '.mutation.files["src/a.ts"]' "$repo/.claude/ratchet-baseline.json")" = 75 ] || fail "the entry is not raised to 75: $(cat "$repo/.claude/ratchet-baseline.json")"
+mrun mutation-check || fail "the raised entry fails at 75: $(out)"
+# The update refuses, writing nothing, when a file got worse.
+mrep src/a.ts:60:40
+before=$(cat "$repo/.claude/ratchet-baseline.json")
+mrun check --update-baseline && fail "update-baseline accepts a worse score"
+grep -qF "src/a.ts: mutation score 60, the baseline says 75" "$work/out" || fail "refusal does not name the scores: $(out)"
+[ "$(cat "$repo/.claude/ratchet-baseline.json")" = "$before" ] || fail "a refused update wrote the baseline"
+reset
+
+# A new logic file meets ratchet.mutation (60 by default): 55 fails naming the file, the score and the bar; 60 passes.
+printf 'const n = 1;\n' >"$repo/src/new.ts"
+mrep src/new.ts:55:45
+mrun mutation-check && fail "a new file at 55 passes"
+grep -qF "src/new.ts: mutation score 55 of a new file, 60 required" "$work/out" || fail "the new file failure is not named: $(out)"
+mrep src/new.ts:60:40
+mrun mutation-check || fail "a new file at 60 fails: $(out)"
+mconfig '"ratchet": {"mutation": 80}'
+mrep src/new.ts:70:30
+mrun mutation-check && fail "a new file at 70 passes ratchet.mutation 80"
+grep -qF "src/new.ts: mutation score 70 of a new file, 80 required" "$work/out" || fail "ratchet.mutation is not read: $(out)"
+# The update records the new file; the next run holds it to that score.
+mconfig
+mrep src/new.ts:65:35
+mrun check --update-baseline || fail "update-baseline fails on a new file: $(out)"
+[ "$(jq '.mutation.files["src/new.ts"]' "$repo/.claude/ratchet-baseline.json")" = 65 ] || fail "the new file does not enter the baseline: $(cat "$repo/.claude/ratchet-baseline.json")"
+reset
+
+# A touched file with no entry is not held to a bar; tests, UI and glue are not measured at all.
+printf 'const t = 2;\n' >>"$repo/src/legacy.ts"
+printf 'x\n' >"$repo/src/page.tsx"
+printf 'x\n' >"$repo/src/new.test.ts"
+printf 'x\n' >"$repo/vite.config.ts"
+mrep src/legacy.ts:10:90 src/page.tsx:0:9 src/new.test.ts:0:9 vite.config.ts:0:9
+mrun mutation-check || fail "a legacy file with no entry fails: $(out)"
+grep -qF "mutation: src/legacy.ts 10" "$work/out" || fail "the legacy score is not said: $(out)"
+for f in src/page.tsx src/new.test.ts vite.config.ts; do
+  ! grep -qF "$f" "$work/out" || fail "$f is measured: $(out)"
+done
+reset
+
+# Without a baseline the step is skipped (patch coverage and mutation block only with one, ADR 0034).
+g rm -q .claude/ratchet-baseline.json && g commit -q -m "chore: no baseline"
+printf 'const n = 1;\n' >"$repo/src/new.ts"
+mrep src/new.ts:1:99
+mrun mutation-check || fail "a new file at 1% blocks without a baseline: $(out)"
+grep -qF "skipped: no .claude/ratchet-baseline.json" "$work/out" || fail "the missing baseline is not said: $(out)"
+reset
+g reset -q --hard HEAD~1
+
+# The baseline: a mutation section of scores is valid, anything else is a configuration error, a hand edit may only raise a score.
+mbaseline '{"src/a.ts": "high"}'
+run ratchet-check && fail "a text score passes"
+grep -qF "mutation must be" "$work/out" || fail "the shape error is not named: $(out)"
+mbaseline '{"src/a.ts": 120}'
+run ratchet-check && fail "a score of 120 passes"
+mbaseline '{"src/a.ts": 70}'
+run ratchet-check || fail "a valid mutation section fails the ratchet: $(out)"
+g checkout -q -b edit
+mbaseline '{"src/a.ts": 50}'
+run ratchet-check && fail "a hand edit that lowers a mutation score passes"
+grep -qF "ratchet baseline worse than on main" "$work/out" || fail "lowered score not named: $(out)"
+grep -qF "mutation: src/a.ts falls from 70 to 50" "$work/out" || fail "lowered score not described: $(out)"
+mbaseline '{"src/a.ts": 80, "src/b.ts": 40}'
+run ratchet-check || fail "raising a score and adding a file is refused: $(out)"
+g checkout -q -- . && g checkout -q main && g branch -qD edit
+
 [ "$failures" -eq 0 ] && echo "ratchet: all cases pass"
 exit "$failures"

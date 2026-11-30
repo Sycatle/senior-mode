@@ -88,6 +88,26 @@
       "okKey": "envModule",
       "message": "environment read outside the config module (rules.envModule names it)",
       "fix": "read it once in the config module (rules.envModule) and import the typed value"
+    },
+    {
+      "id": "mutation",
+      "tier": 3,
+      "kind": "tool",
+      "ext": [
+        "go"
+      ],
+      "skip": [
+        "**/main.go",
+        "**/cmd/**",
+        "**/*.pb.go",
+        "**/*_gen.go",
+        "**/mock*"
+      ],
+      "run": "gremlins unleash --output {out}/gremlins.json >/dev/null; cat {out}/gremlins.json",
+      "format": "gremlins",
+      "needs": "gremlins",
+      "install": "go install github.com/go-gremlins/gremlins/cmd/gremlins@latest",
+      "fix": "add tests that fail when the logic changes: the gremlins report lists the lived mutants"
     }
   ]
 }

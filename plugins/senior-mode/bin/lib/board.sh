@@ -1777,6 +1777,121 @@ start_remote_branch() {
   return 1
 }
 
+# The lane of a ticket (#485, spec 474 §5): `fast` or `full`, computed by `start` and kept in `.git/senior-mode/lane-<issue>` as
+# `<lane> TAB <computed|orchestrator> TAB <rule>`. `full` when the Size is not S, the Paths are empty, or a Paths glob overlaps a
+# protected zone or `lanes.full` of the base branch (a branch cannot lift them); `fast` otherwise. In the fast lane the tier 2 checks
+# marked `"lane": "full"` move to the heavy run (`check`): every check still runs before the merge. The orchestrator hardens a lane
+# with `senior-mode lane`, nothing lightens it: a lane it hardened is kept by every later `start`.
+lane_file() {
+  local dir
+  dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  printf '%s/senior-mode/lane-%s\n' "$dir" "$1"
+}
+
+# The recorded lane of the ticket $1 as `<lane> TAB <by> TAB <rule>`, nothing when none (or when the file is not a lane).
+lane_recorded() {
+  local f line
+  f=$(lane_file "$1") && [ -f "$f" ] || return 0
+  IFS= read -r line <"$f" || true
+  [[ $line == fast$'\t'* || $line == full$'\t'* ]] && printf '%s\n' "$line"
+  return 0
+}
+
+# Records the lane $2 of the ticket $1, set by $3 (computed or orchestrator), for the rule $4.
+lane_record() {
+  local f
+  f=$(lane_file "$1") && mkdir -p "$(dirname "$f")" || return 1
+  printf '%s\t%s\t%s\n' "$2" "$3" "$4" | state_write "$f"
+}
+
+# The globs of `lanes.full`, JSON, as the base branch has them, else as the working tree has them (as `ready_zones`).
+lane_full_globs() {
+  local base globs
+  if base=$(default_branch) && git cat-file -e "$base:.claude/senior-mode.json" 2>/dev/null; then
+    globs=$(git show "$base:.claude/senior-mode.json" | jq -c '.lanes.full // []') || globs=null
+  else
+    globs=$(jq -c '.lanes.full // []' "$(config_file)")
+  fi
+  jq -e 'type == "array" and all(type == "string")' <<<"$globs" >/dev/null || die "lanes.full in .claude/senior-mode.json must be an array of globs"
+  printf '%s\n' "$globs"
+}
+
+# The lane the board gives the ticket $1, as `<lane> TAB <rule>`; fails when its Size, its Paths or the zones cannot be read.
+lane_compute() {
+  local size paths zones full g
+  size=$(item_get "$1" Size 2>/dev/null) && paths=$(item_get "$1" Paths 2>/dev/null) || return 1
+  zones=$(ready_zones 2>/dev/null) && full=$(lane_full_globs 2>/dev/null) || return 1
+  if [ "$size" != S ]; then
+    printf 'full\t%s\n' "$([ -n "$size" ] && echo "Size $size" || echo "no Size")"
+    return 0
+  fi
+  [ -n "${paths//[[:space:],]/}" ] || { printf 'full\tno Paths\n'; return 0; }
+  while IFS= read -r g; do
+    [ -n "$g" ] || continue
+    if ready_in_zone "$zones" "$g"; then printf 'full\tPaths %s overlaps the protected zone\n' "$g"; return 0; fi
+    if ready_in_zone "$full" "$g"; then printf 'full\tPaths %s overlaps lanes.full\n' "$g"; return 0; fi
+  done < <(tr ',' '\n' <<<"$paths" | sed -E 's/^[[:space:]]+|[[:space:]]+$//g')
+  printf 'fast\tSize S, Paths miss the protected zones and lanes.full\n'
+}
+
+# The lane of the tickets $@ for a prompt: `full` when any of them is, the recorded lane or else the computed one, `full` when it
+# cannot be told.
+lane_of() {
+  local n rec lane="fast" cur
+  for n; do
+    rec=$(lane_recorded "$n")
+    if [ -n "$rec" ]; then
+      cur=${rec%%$'\t'*}
+    elif rec=$(lane_compute "$n"); then
+      cur=${rec%%$'\t'*}
+    else
+      cur=full
+    fi
+    [ "$cur" = fast ] || lane=full
+  done
+  printf '%s\n' "$lane"
+}
+
+# `start`'s part: computes the lane of the ticket $1, records it (a lane the orchestrator hardened is kept) and prints `lane: ...`.
+lane_start() {
+  local rec cur
+  rec=$(lane_recorded "$1")
+  if [[ $rec == full$'\t'orchestrator$'\t'* ]]; then
+    printf 'lane: full (%s)\n' "${rec##*$'\t'}"
+  elif cur=$(lane_compute "$1"); then
+    lane_record "$1" "${cur%%$'\t'*}" computed "${cur#*$'\t'}" || return 0
+    printf 'lane: %s (%s)\n' "${cur%%$'\t'*}" "${cur#*$'\t'}"
+  else
+    printf 'lane: full (the Size and Paths of #%s cannot be read)\n' "$1"
+  fi
+}
+
+# senior-mode lane <issue> fast|full: hardens the lane of a ticket, never lightens it. `full` always works; `fast` works only on a
+# lane that is fast, and says the rule that made it full otherwise.
+lane_cmd() {
+  [ $# -eq 2 ] && [[ $2 == fast || $2 == full ]] || usage
+  local n rec cur rule
+  n=$(ref_here "$1") || exit 1
+  rec=$(lane_recorded "$n")
+  if [ -z "$rec" ]; then
+    cur=$(lane_compute "$n") || die "cannot read the Size and Paths of #$n: its lane is full"
+    rec="${cur%%$'\t'*}"$'\t'computed$'\t'"${cur#*$'\t'}"
+    lane_record "$n" "${cur%%$'\t'*}" computed "${cur#*$'\t'}" || die "cannot record the lane of #$n"
+  fi
+  rule=${rec##*$'\t'}
+  if [ "$2" = full ]; then
+    if [ "${rec%%$'\t'*}" = full ]; then
+      echo "lane: full ($rule)"
+    else
+      lane_record "$n" full orchestrator "raised with senior-mode lane" || die "cannot record the lane of #$n"
+      echo "lane: full (raised with senior-mode lane)"
+    fi
+    return 0
+  fi
+  [ "${rec%%$'\t'*}" = fast ] || die "the lane of #$n is full, never lightened: $rule"
+  echo "lane: fast ($rule)"
+}
+
 # senior-mode start <issue> [--base <ref>]: the worktree and the branch `<type>/<issue>-<slug>` of a ticket, then Status
 # In progress. Shared by `next` and `run`. The branch type follows the `type:` label (feature: feat, bug:
 # fix, task and chore: chore; feat without a label). The branch starts from the default branch, fetched
@@ -1917,6 +2032,7 @@ start() {
   fi
   item_set "$issue" Status "In progress"
   characterize_notice "$issue" "$( (item_get "$issue" Paths) 2>/dev/null || true)" "$path" || true
+  (cd "$path" && lane_start "$issue") || true
   # A person opening the ticket sees the bar its Paths are held to (#483); a run session has it in its prompt.
   [ -n "${SENIOR_MODE_RUN:-}" ] || (cd "$path" && digest_tickets "$issue") || true
   cycle_start "$issue"

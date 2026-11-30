@@ -1443,6 +1443,20 @@ check_paths_skip() {
   [ -n "$globs" ] && [ -z "$(protected_match "$globs" <<<"$3")" ]
 }
 
+# The lane `check` runs in (#485, spec 474 §5): the one `start` recorded for the ticket of the branch, `full` when there is none
+# (every check runs before the push). A heavy run ($1 = heavy) takes the lane of the push that started it from SENIOR_MODE_LANE; a
+# push run never reads it, so that nobody lightens a lane from the environment.
+check_lane() {
+  local branch n rec
+  if [ "${1:-}" = heavy ] && [[ ${SENIOR_MODE_LANE:-} == fast || ${SENIOR_MODE_LANE:-} == full ]]; then
+    printf '%s\n' "$SENIOR_MODE_LANE"
+    return
+  fi
+  branch=$(git symbolic-ref -q --short HEAD 2>/dev/null) && n=$(workflow_branch_issue "$branch") && [ -n "$n" ] || { echo full; return; }
+  rec=$(lane_recorded "$n")
+  [ "${rec%%$'\t'*}" = fast ] && echo fast || echo full
+}
+
 # Where the heavy runs (tier 3) of the commits are kept, `<sha>.state` and `<sha>.log`: the common git directory, so that every
 # worktree sees them (#717, spec 474 §4).
 heavy_dir() {
@@ -1478,20 +1492,22 @@ heavy_carry() {
   echo "senior-mode/heavy = $state on ${2:0:7}: carried over from ${old:0:7}"
 }
 
-# What `publish` does about the heavy tier on the commit $1 (#717): nothing without a tier 3 check or when the commit already
-# has a heavy run; the result of SENIOR_MODE_HEAVY_FROM (the previous head, set by serve after a rebase) when git range-diff
+# What `publish` does about the heavy tier on the commit $1 (#717): nothing without a tier 3 check (or a tier 2 check the fast lane
+# defers, #485) or when the commit already has a heavy run; the result of SENIOR_MODE_HEAVY_FROM (the previous head, set by serve after a rebase) when git range-diff
 # shows the same patches; else senior-mode/heavy pending at once and `check --tier 3 --publish <sha>` started detached, under a
 # slot, so that the caller never waits for it.
 heavy_start() {
-  local sha=$1 dir
-  [ "$(jq '[.checks // [] | .[] | select(.tier == 3)] | length' "$(config_file)")" -gt 0 ] || [ -n "$(config_get performance.bench.command 2>/dev/null)" ] || return 0
+  local sha=$1 dir lane
+  lane=$(check_lane)
+  [ "$(jq '[.checks // [] | .[] | select(.tier == 3)] | length' "$(config_file)")" -gt 0 ] || [ -n "$(config_get performance.bench.command 2>/dev/null)" ] ||
+    { [ "$lane" = fast ] && jq -e '[.checks // [] | .[] | select((.tier // 2) == 2 and .lane == "full")] | length > 0' "$(config_file)" >/dev/null; } || return 0
   dir=$(heavy_dir) || return 0
   [ ! -e "$dir/$sha.state" ] || return 0
   if [ -n "${SENIOR_MODE_HEAVY_FROM:-}" ] && heavy_carry "$SENIOR_MODE_HEAVY_FROM" "$sha"; then
     return 0
   fi
   heavy_set "$sha" pending "tier 3 checks running" || die "could not publish the heavy status of ${sha:0:7}"
-  (cd "$(git rev-parse --show-toplevel)" && nohup "$SELF" slot -- "$SELF" check --tier 3 --publish "$sha" \
+  (cd "$(git rev-parse --show-toplevel)" && SENIOR_MODE_LANE=$lane nohup "$SELF" slot -- "$SELF" check --tier 3 --publish "$sha" \
     </dev/null >>"$dir/$sha.log" 2>&1 &)
   echo "senior-mode/heavy = pending on ${sha:0:7}: tier 3 checks running, log $dir/$sha.log"
 }
@@ -1557,7 +1573,7 @@ check() {
   local file root count i name cmd output passed=0 failed="" state description names cmds started took scope="" log rundir runtmp ci_only=false jobs="[]" job
   local flaky="" fl waiting="" ci_failed="" st url free pre_push=false changed=false update=false a label vext vcmd preset nbuiltin vc
   local changed_list="" changed_scope="" sel all=false pk="" pkdesc="" pdir pcmd found idx argc=$# tier_only="" tier run2=true run3=false tier_errors urc=0 no_cache=false ckey inp cdir publish_sha="" since
-  local green="" narrow="" allpaths outside warned=false cbranch ms spent=0 slow="" slow_ms=0 budget slug
+  local green="" narrow="" allpaths outside warned=false cbranch ms spent=0 slow="" slow_ms=0 budget slug lane dlane deferred=""
   local -a bases=()
   local -A variant=()
   while [ $# -gt 0 ]; do
@@ -1755,6 +1771,7 @@ check() {
     pkdesc="; $pkdesc"
     [ "$(jq -r '.all' <<<"$pk")" = false ] || pk=""
   fi
+  lane=$(check_lane "$([ "$tier_only" = 3 ] && echo heavy)")
   for ((i = 0; i < count; i++)); do
     name=$(jq -r ".checks[$i].name" "$file")
     tier=$(jq -r ".checks[$i].tier // 2" "$file")
@@ -1762,7 +1779,15 @@ check() {
       echo "heavy: $name runs after the push"
       continue
     fi
-    [ "$tier" = 3 ] || [ "$run2" = true ] || continue
+    # The fast lane defers the tier 2 checks marked `"lane": "full"` to the heavy run, which runs them (#485); --all runs them too.
+    dlane=false
+    [ "$tier" != 2 ] || [ "$lane" != fast ] || [ "$all" = true ] || [ "$(jq -r ".checks[$i].lane // empty" "$file")" != full ] || dlane=true
+    if [ "$dlane" = true ] && [ "$run2" = true ]; then
+      echo "deferred: $name (fast lane)"
+      deferred+=" $name"
+      continue
+    fi
+    [ "$tier" = 3 ] || [ "$run2" = true ] || [ "$dlane" = true ] || continue
     if [ -n "$pk" ] && jq -e --arg n "$name" '[.packages[].commands[$n]] | any(. != null)' "$file" >/dev/null; then
       found=false
       while IFS=$'\t' read -r pdir pcmd; do
@@ -1963,7 +1988,7 @@ check() {
     echo "note: uncommitted changes, result not recorded for publishing"
   fi
   # The tree passed: kept for the next push of it, but not when the run was narrowed to packages or pushed paths or the tree changed meanwhile.
-  if [ -n "$green" ] && [ "$state" = success ] && [ "$warned" = false ] && [ -z "$ci_failed$waiting" ] && [ -z "$scope" ] && [ -z "$pk" ] && [ -z "$(worktree_status)" ] &&
+  if [ -n "$green" ] && [ "$state" = success ] && [ "$warned" = false ] && [ -z "$ci_failed$waiting$deferred" ] && [ -z "$scope" ] && [ -z "$pk" ] && [ -z "$(worktree_status)" ] &&
     [ "$green" = "$(check_green_file)" ] && mkdir -p "$(dirname "$green")" 2>/dev/null; then
     printf '%s\n' "$description" >"$green.$$" && mv -f "$green.$$" "$green"
   fi

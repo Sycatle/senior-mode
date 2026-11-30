@@ -22,7 +22,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `doctor.sh`: `doctor` (installation checks, fixes, customization summary).
 - `state.sh`: `state_write` (tmp + `mv`), `state_update` (flock), `state_get`/`state_num`/`state_json` (tolerant readers).
   Every write under the serve dir goes through it (`.github/scripts/state-writes.sh` checks `run.sh` and `serve*.sh`).
-- `board.sh`: Project items and fields, `issue create`, security alerts, `ready`, `pick`, `start`.
+- `board.sh`: Project items and fields, `issue create`, security alerts, `ready`, `pick`, `start`, the lane of a ticket (`lane`).
 - `architecture.sh`: `architecture` (the generated map and its block in `docs/architecture.md`).
 - `rules.sh`: `rules-check` (the code rules engine: packs in `plugins/senior-mode/rules/`, pattern and tool rules on the diff, `rules.off`).
 - `digest.sh`: `rules --paths` (the bar of a ticket's Paths in 40 lines: checks, architecture rules, shared code; in the run/serve prompts and `start`).

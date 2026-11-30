@@ -40,7 +40,23 @@ or `failure` with the names of the failed checks, and a failure is also posted a
 `<!-- senior-mode:heavy -->` (the next run replaces it) with the compact `file:line` lines of the failing checks and
 the log path. A head that already has a heavy run gets no second one, and a configuration with no tier 3 check sets no
 heavy status. A rebase whose `git range-diff` shows the same patches carries the result over to the new head
-(`publish` reads the previous head from `SENIOR_MODE_HEAVY_FROM`) instead of running again. The status does not gate the merge yet.
+(`publish` reads the previous head from `SENIOR_MODE_HEAVY_FROM`) instead of running again. Where a heavy run was started, `run` and `serve` merge only when `senior-mode/heavy` is green; a head with no heavy status needs none.
+
+### Lanes
+
+`senior-mode start` gives each ticket a lane, `fast` or `full`, prints it (`lane: fast (Size S, Paths miss the protected
+zones and lanes.full)`) and records it in `senior-mode/lane-<issue>` of the git directory. It is `full` when the Size is
+not S, when the Paths are empty, or when a Paths glob overlaps a [protected zone](#protected-zones) or a glob of
+`lanes.full` (as the base branch has them, so a branch cannot lift them); `fast` otherwise. A ticket whose Size and Paths
+cannot be read is `full`. The prompt of a `run` or `serve` session carries the lane (`lane: fast`).
+
+The fast lane spares the local wait, not the merge bar. A tier 2 check marked `"lane": "full"` is skipped at the push with
+`deferred: <name> (fast lane)`, and `publish` starts the [heavy run](#the-heavy-status) for it: `senior-mode/heavy` is then
+required for the merge, as it is for a tier 3 check. In the full lane, every check runs at the push.
+
+The orchestrator may harden a lane, never lighten it. `senior-mode lane <issue> full` always works. `senior-mode lane <issue> fast`
+only confirms a lane that is already fast: on a `full` lane it fails and names the rule that made it full. A lane the
+orchestrator hardened is kept by a rerun of `start`; a computed `full` follows the ticket if its Size or Paths change.
 
 A session with a [role](#session-roles) other than `reviewer` cannot post `senior-mode/review`: the
 Bash guard denies it. `senior-mode/security` is still open to a ticket session until the `security`

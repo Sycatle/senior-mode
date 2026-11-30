@@ -547,5 +547,108 @@ grep -q '^bar for' "$work/out" && fail "start prints the digest in a run session
 grep -q '^branch ' "$work/out" || fail "start under run lost its branch line: $(cat "$work/out")"
 unset GH_ITEM
 
+# #485 (spec 474 §5): start gives the ticket a lane from its Size, Paths, the protected zones of the base branch and `lanes.full`,
+# records it under .git/senior-mode/lane-<issue> and prints it; `lane` hardens it and never lightens it.
+jq '.protected = ["auth/**"] | .lanes.full = ["src/billing/**"]' "$legacy/.claude/senior-mode.json" >"$work/cfg" && cp "$work/cfg" "$legacy/.claude/senior-mode.json"
+git -C "$legacy" add -A
+git -C "$legacy" commit -q -m "chore: protected zone and lanes.full"
+git -C "$legacy" push -q origin HEAD:main
+# item <Size> <Paths>: the board item the stub answers with; an empty value leaves the field out.
+item() {
+  jq -nc --arg s "$1" --arg p "$2" '{data: {repository: {issue: {projectItems: {nodes: [{project: {id: "PVT_1"}, fieldValues: {nodes:
+    ((if $s == "" then [] else [{name: $s, field: {name: "Size"}}] end) + (if $p == "" then [] else [{text: $p, field: {name: "Paths"}}] end))}}]}}}}}' >"$work/item.json"
+  export GH_ITEM="$work/item.json"
+}
+lane_file() { echo "$repo/.git/senior-mode/lane-$1"; }
+lane_is() { # <issue> <lane>: printed by start and recorded
+  grep -q "^lane: $2" "$work/out" || fail "lane of #$1 is not printed as $2: $(cat "$work/out")"
+  [ "$(cut -f1 "$(lane_file "$1")" 2>/dev/null)" = "$2" ] || fail "lane of #$1 is not recorded as $2: $(cat "$(lane_file "$1")" 2>&1)"
+}
+laned() { (cd "$repo" && "$cli" lane "$@") >"$work/out" 2>"$work/err"; }
+
+# An S ticket whose Paths miss every protected zone and lanes.full is fast; auth/** (protected) and src/billing/** (lanes.full) are full.
+issue "feat: ui only" '{"name": "type:feature"}'
+item S 'src/ui/**'
+start 460 || fail "lane: start #460 failed: $(cat "$work/err")"
+lane_is 460 fast
+item S 'src/auth/**, auth/**'
+issue "feat: auth" '{"name": "type:feature"}'
+start 461 || fail "lane: start #461 failed: $(cat "$work/err")"
+lane_is 461 full
+grep -q '^lane: full.*auth/\*\*.*protected' "$work/out" || fail "lane: the protected zone is not the reason: $(cat "$work/out")"
+item S 'src/billing/**'
+issue "feat: billing" '{"name": "type:feature"}'
+start 462 || fail "lane: start #462 failed: $(cat "$work/err")"
+lane_is 462 full
+grep -q '^lane: full.*lanes\.full' "$work/out" || fail "lane: lanes.full is not the reason: $(cat "$work/out")"
+# An M or L ticket, or one with no Paths or no Size, is full.
+item M 'src/ui/**'
+issue "feat: medium" '{"name": "type:feature"}'
+start 463 || fail "lane: start #463 failed: $(cat "$work/err")"
+lane_is 463 full
+grep -q '^lane: full.*Size M' "$work/out" || fail "lane: the size is not the reason: $(cat "$work/out")"
+item L 'src/ui/**'
+issue "feat: large" '{"name": "type:feature"}'
+start 464 || fail "lane: start #464 failed: $(cat "$work/err")"
+lane_is 464 full
+item S ''
+issue "feat: no paths" '{"name": "type:feature"}'
+start 465 || fail "lane: start #465 failed: $(cat "$work/err")"
+lane_is 465 full
+grep -q '^lane: full.*no Paths' "$work/out" || fail "lane: the missing Paths are not the reason: $(cat "$work/out")"
+item '' 'src/ui/**'
+issue "feat: no size" '{"name": "type:feature"}'
+start 466 || fail "lane: start #466 failed: $(cat "$work/err")"
+lane_is 466 full
+
+# A run session prints the lane too: its prompt carries it, and the session reads it from here.
+item S 'src/ui/**'
+issue "feat: ui for a run" '{"name": "type:feature"}'
+(cd "$repo" && SENIOR_MODE_RUN=1 "$cli" start 467) >"$work/out" 2>"$work/err" || fail "lane: start under run failed: $(cat "$work/err")"
+lane_is 467 fast
+
+# A ticket whose Size and Paths cannot be read is full and records nothing: a failed read must not harden it for good.
+unset GH_ITEM
+issue "feat: unreadable" '{"name": "type:feature"}'
+start 468 || fail "lane: start #468 failed: $(cat "$work/err")"
+grep -q '^lane: full' "$work/out" || fail "lane: an unreadable ticket is not full: $(cat "$work/out")"
+[ ! -e "$(lane_file 468)" ] || fail "lane: an unreadable ticket recorded a lane"
+
+# `lane <issue> full` always works and says so; `lane <issue> fast` on a full lane is refused with the rule that made it full.
+laned 460 full || fail "lane: lane 460 full failed: $(cat "$work/err")"
+grep -q '^lane: full' "$work/out" || fail "lane: lane 460 full does not say the lane: $(cat "$work/out")"
+[ "$(cut -f1 "$(lane_file 460)")" = full ] || fail "lane: lane 460 full did not record full: $(cat "$(lane_file 460)")"
+laned 461 full || fail "lane: lane 461 full on a full lane failed: $(cat "$work/err")"
+laned 461 fast && fail "lane: lane 461 fast lightened a computed full lane"
+grep -q 'auth/\*\*.*protected' "$work/err" || fail "lane: the refusal does not name the rule: $(cat "$work/err")"
+[ "$(cut -f1 "$(lane_file 461)")" = full ] || fail "lane: a refused lane 461 fast changed the lane"
+laned 463 fast && fail "lane: lane 463 fast lightened an M ticket"
+grep -q 'Size M' "$work/err" || fail "lane: the refusal of #463 does not name the Size: $(cat "$work/err")"
+# A lane hardened by the orchestrator is not lightened, by `lane` or by a rerun of start whose computation says fast.
+laned 460 fast && fail "lane: lane 460 fast lightened a hardened lane"
+grep -q 'senior-mode lane' "$work/err" || fail "lane: the refusal of a hardened lane does not say who hardened it: $(cat "$work/err")"
+item S 'src/ui/**'
+start 460 || fail "lane: rerun of #460 failed: $(cat "$work/err")"
+grep -q '^lane: full' "$work/out" || fail "lane: a rerun of start lightened a hardened lane: $(cat "$work/out")"
+[ "$(cut -f1 "$(lane_file 460)")" = full ] || fail "lane: a rerun of start lightened the recorded lane"
+# `lane <issue> fast` on a fast lane is a no-op; a computed lane follows the ticket when its Paths change (the rule is gone).
+laned 467 fast || fail "lane: lane 467 fast on a fast lane failed: $(cat "$work/err")"
+[ "$(cut -f1 "$(lane_file 467)")" = fast ] || fail "lane: lane 467 fast changed the lane"
+start 461 || fail "lane: rerun of #461 failed: $(cat "$work/err")"
+lane_is 461 fast
+# A lane with no record is computed by `lane` itself.
+item S 'src/ui/**'
+laned 469 fast || fail "lane: lane 469 fast with no record failed: $(cat "$work/err")"
+[ "$(cut -f1 "$(lane_file 469)")" = fast ] || fail "lane: lane 469 fast did not record the computed lane"
+item S 'auth/**'
+laned 470 fast && fail "lane: lane 470 fast with no record lightened a protected ticket"
+grep -q 'protected' "$work/err" || fail "lane: the refusal of #470 does not name the rule: $(cat "$work/err")"
+laned 471 full || fail "lane: lane 471 full with no record failed: $(cat "$work/err")"
+[ "$(cut -f1 "$(lane_file 471)")" = full ] || fail "lane: lane 471 full did not record full"
+laned 471 && fail "lane: lane without a lane succeeded"
+laned 471 sideways && fail "lane: an unknown lane was accepted"
+laned && fail "lane: lane without a ticket succeeded"
+unset GH_ITEM
+
 [ "$failures" -eq 0 ] && echo "start: all cases pass"
 exit "$failures"

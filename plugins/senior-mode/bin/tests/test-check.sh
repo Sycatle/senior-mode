@@ -1166,6 +1166,64 @@ grep -q "state=pending -f context=senior-mode/heavy" "$GH_LOG" && fail "P: the r
 sleep 2
 [ "$(wc -l <"$hlog" | tr -d ' ')" = "$runs_before" ] || fail "P: the heavy checks ran again after an identical rebase"
 
+# Lanes (#485, spec 474 §5): in the fast lane, a tier 2 check marked "lane": "full" is deferred to the heavy run, which publish
+# starts and the merge waits for; the full lane runs it before the push, as before. The lane is the one `start` recorded.
+llog="$work/lane.log"
+lconfig() {
+  config "$(jq -n --arg l "$llog" '{audit: false, checks: [{name: "lint", run: ("echo lint >>" + $l)}, {name: "e2e", lane: "full", run: ("echo e2e >>" + $l)}]}')"
+}
+lane_set() { printf '%s\tcomputed\t%s\n' "$1" "$2" >"$repo/.git/senior-mode/lane-12"; }
+git -C "$repo" switch -q -c feat/12-lanes
+mkdir -p "$repo/.git/senior-mode"
+lconfig
+git -C "$repo" update-ref refs/remotes/origin/main HEAD
+lane_set fast "Size S"
+: >"$llog"
+run check || fail "L: a fast lane fails: $(cat "$work/out")"
+grep -qx 'deferred: e2e (fast lane)' "$work/out" || fail "L: the deferred check is not said: $(cat "$work/out")"
+[ "$(paste -sd' ' "$llog")" = lint ] || fail "L: the fast lane ran the deferred check: $(paste -sd' ' "$llog")"
+: >"$GH_LOG"
+run publish || fail "L: publish of a fast lane fails: $(cat "$work/out")"
+grep -q -- "statuses/$(sha) -f state=pending -f context=senior-mode/heavy" "$GH_LOG" || fail "L: a deferred check does not start the heavy run: $(cat "$GH_LOG")"
+hwait success || fail "L: the heavy run of the deferred check does not succeed: $(cat "$GH_LOG")"
+[ "$(paste -sd' ' "$llog")" = "lint e2e" ] || fail "L: the heavy run did not run the deferred check once: $(paste -sd' ' "$llog")"
+# A deferred check that fails in the heavy run fails senior-mode/heavy, naming it.
+config "$(jq -n '{audit: false, checks: [{name: "lint", run: "true"}, {name: "e2e", lane: "full", run: "echo boom; exit 1"}]}')"
+run check || fail "L: a fast lane runs a failing deferred check: $(cat "$work/out")"
+: >"$GH_LOG"
+run publish || fail "L: $(cat "$work/out")"
+hwait failure || fail "L: a failing deferred check does not fail heavy: $(cat "$GH_LOG")"
+grep -q -- "context=senior-mode/heavy -f description=failed: e2e" "$GH_LOG" || fail "L: the heavy failure does not name e2e: $(cat "$GH_LOG")"
+# --all and --tier 3 run it in a fast lane; the push run alone defers it, whatever SENIOR_MODE_LANE says.
+lconfig
+: >"$llog"
+run check --all || fail "L: check --all: $(cat "$work/out")"
+[ "$(paste -sd' ' "$llog")" = "lint e2e" ] || fail "L: check --all did not run the deferred check: $(paste -sd' ' "$llog")"
+grep -q 'deferred:' "$work/out" && fail "L: check --all defers"
+: >"$llog"
+run check --tier 3 || fail "L: check --tier 3: $(cat "$work/out")"
+[ "$(paste -sd' ' "$llog")" = e2e ] || fail "L: check --tier 3 of a fast lane did not run the deferred check alone: $(paste -sd' ' "$llog")"
+lane_set full "Size M"
+: >"$llog"
+(cd "$repo" && SENIOR_MODE_LANE=fast "$cli" check) >"$work/out" 2>&1 || fail "L: $(cat "$work/out")"
+[ "$(paste -sd' ' "$llog")" = "lint e2e" ] || fail "L: SENIOR_MODE_LANE lightened a push run: $(paste -sd' ' "$llog")"
+# The full lane runs every check before the push and starts no heavy run; so does a branch with no recorded lane.
+grep -q 'deferred:' "$work/out" && fail "L: a full lane defers a check"
+git -C "$repo" commit -q --allow-empty -m "chore: another head"
+run check || fail "L: $(cat "$work/out")"
+: >"$GH_LOG"
+run publish || fail "L: $(cat "$work/out")"
+grep -q "senior-mode/heavy" "$GH_LOG" && fail "L: a full lane starts a heavy run: $(cat "$GH_LOG")"
+rm "$repo/.git/senior-mode/lane-12"
+: >"$llog"
+run check || fail "L: $(cat "$work/out")"
+[ "$(paste -sd' ' "$llog")" = "lint e2e" ] || fail "L: a branch with no lane deferred a check: $(paste -sd' ' "$llog")"
+# Another lane than "full" on a check is a configuration error.
+config "$(jq -n '{audit: false, checks: [{name: "e2e", lane: "fast", run: "true"}]}')"
+run config validate && fail "L: config validate accepts \"lane\": \"fast\""
+grep -q 'checks\[0\].lane\|checks/0/lane' "$work/out" || fail "L: config validate does not name the key: $(cat "$work/out")"
+git -C "$repo" switch -q -
+
 # A new check warns for `check.warnDays` days after its `since`, then blocks (#481); the clock is SENIOR_MODE_NOW.
 t0=$(date -u -d 2026-06-10T12:00:00Z +%s)
 at() { (cd "$repo" && SENIOR_MODE_NOW=$1 "$cli" check) >"$work/out" 2>&1; }

@@ -74,8 +74,9 @@ case "$*" in
     elif [[ $q == *projectItems* ]]; then
       n=$(jq -r '.variables.number' <<<"$q")
       s=$(cat "$FIX/itemstatus-$n" 2>/dev/null || echo "In progress")
-      jq -nc --arg s "$s" --arg p "$(cat "$FIX/paths-$n" 2>/dev/null)" '{data: {repository: {issue: {projectItems: {nodes: [{project: {id: "PVT_1"},
-        fieldValues: {nodes: ([{name: $s, field: {name: "Status"}}] + (if $p == "" then [] else [{text: $p, field: {name: "Paths"}}] end))}}]}}}}}'
+      jq -nc --arg s "$s" --arg p "$(cat "$FIX/paths-$n" 2>/dev/null)" --arg z "$(cat "$FIX/size-$n" 2>/dev/null)" '{data: {repository: {issue: {projectItems: {nodes: [{project: {id: "PVT_1"},
+        fieldValues: {nodes: ([{name: $s, field: {name: "Status"}}] + (if $p == "" then [] else [{text: $p, field: {name: "Paths"}}] end)
+          + (if $z == "" then [] else [{name: $z, field: {name: "Size"}}] end))}}]}}}}}'
     else cat "$FIX/board.json"; fi ;;
   "api repos/acme/app/dependabot/alerts"* | "api repos/acme/app/secret-scanning/alerts"*)
     [ -z "${ALERTS_ERR:-}" ] || { echo "$ALERTS_ERR" >&2; exit 1; }
@@ -549,7 +550,7 @@ echo '{"data": {"repository": {"issue": {"parent": {"number": 390, "title": "Epi
 session 39-sonnet delivered
 run || fail "C4: run failed: $(cat "$work/out")"
 for want in 'amend ADR 0012 or supersede it? -> supersede it with a new ADR' 'which store? -> sqlite' 'never edited or amended' \
-  'neither answers it'; do
+  'neither answers it' 'lane: full'; do
   grep -qF -- "$want" "$(run_dir)/39.prompt" || fail "C4: the prompt of #39 misses '$want'"
 done
 grep -qF 'unrelated answer' "$(run_dir)/39.prompt" && fail "C4: the prompt of #39 carries the decision of #77"
@@ -564,14 +565,17 @@ jq '.checks = [{name: "lint", run: "true", fix: "npm run lint -- --fix", inputs:
 printf '# app\n\n## Shared code\n\n- src/lib/http.ts: fetch with timeout and retries\n' >"$repo/CLAUDE.md"
 board 52 '[]'
 echo 'src/ui/**' >"$FIX/paths-52"
+# #485: the prompt carries the lane `start` computed for the ticket (an S ticket whose Paths miss every zone is fast; #39 above has no Size: full).
+echo S >"$FIX/size-52"
 session 52-sonnet delivered
 run || fail "C5: run failed: $(cat "$work/out")"
+grep -qx 'lane: fast' "$(run_dir)/52.prompt" || fail "C5: the prompt of #52 does not carry its lane: $(grep -n 'lane' "$(run_dir)/52.prompt")"
 for want in 'bar for src/ui/**:' 'lint (tier 2) fix: npm run lint -- --fix' '`ui-no-db`: the UI reads through the API' \
   'review sections: Design, Security' 'src/lib/http.ts: fetch with timeout and retries'; do
   grep -qF -- "$want" "$(run_dir)/52.prompt" || fail "C5: the prompt of #52 misses '$want'"
 done
 grep -qF 'migrations' "$(run_dir)/52.prompt" && fail "C5: the prompt of #52 lists a check on other inputs"
-rm -f "$repo/CLAUDE.md" "$FIX/paths-52"
+rm -f "$repo/CLAUDE.md" "$FIX/paths-52" "$FIX/size-52"
 
 # D: merging on but no protection on the server, and a needs-human label: nothing merges. --max 1.
 config '{"merge": true}' '{"protection": "none"}'

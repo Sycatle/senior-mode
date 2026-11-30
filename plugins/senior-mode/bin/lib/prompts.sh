@@ -181,11 +181,14 @@ prompt_characterize() {
 TEXT
 }
 
-# The bar the tickets $@ are held to (#483, spec 474 §10): the digest of `senior-mode rules` for their Paths, nothing when it cannot be built.
+# The bar the tickets $@ are held to (#483, spec 474 §10): the digest of `senior-mode rules` for their Paths (nothing when it cannot be
+# built) and their lane (#485, spec 474 §5).
 prompt_bar() {
   local d
   d=$(digest_tickets "$@")
   [ -z "$d" ] || printf '%s\n%s\n' "The bar your change is held to, before your first line (what \`senior-mode check\` and the reviewer enforce; search the shared code before you create a helper, a type or a component):" "$d"
+  printf 'lane: %s\n' "$(lane_of "$@" 2>/dev/null || echo full)"
+  printf '%s\n' "(The fast lane defers the checks marked lane full to the heavy run: every check still runs before the merge. Harden the lane with \`senior-mode lane <issue> full\`; it is never lightened.)"
 }
 
 # The task of the headless session of one ticket (spec 0001 §10, ADR 0007): number, title, branch.

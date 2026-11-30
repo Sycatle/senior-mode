@@ -1449,18 +1449,31 @@ run_guards() {
 # a session group, reads the config into the RUN_* variables of its caller, finds the agent, the slug, the
 # main checkout and the base branch, and checks the guards (#117) and the protected zones of the base.
 run_prepare() {
+  local unusable cfg invalid=false
   [ "$(id -u)" != 0 ] || die "$1 cannot work as root: claude refuses to skip permission prompts for root; use a normal user"
   run_can_detach || die "$1 needs setsid or perl to stop a session that outlives autonomy.sessionTimeout, and has neither (install util-linux for setsid); nothing was started."
   command -v flock >/dev/null || die "$1 needs flock to give each session a slot of its own, and has none (install util-linux); nothing was started."
-  file=$(config_file)
+  # The config of the base branch, whatever the command (#444): when it is invalid, the last valid one stands (the plugin defaults and
+  # the guard lists of the config without one); when no valid one was kept and a layer is not JSON, the guards are unknown: serve
+  # holds (serve_config_gate), run refuses.
+  if unusable=$(SENIOR_MODE_CONFIG_SOURCE=base config_unusable); then
+    [ "$1" = serve ] || die "$unusable: fix it on the base branch; $1 starts nothing until a valid configuration exists"
+  fi
+  [ ! -s "$(git rev-parse --path-format=absolute --git-common-dir)/senior-mode/config.invalid" ] || invalid=true
+  if [ "$invalid" = true ]; then
+    cfg=$(SENIOR_MODE_CONFIG_SOURCE=base config_effective) || die "cannot read the configuration"
+  else
+    file=$(config_file)
+    cfg=$(<"$file")
+  fi
   RUN_MAXFAIL=$(config_get autonomy.maxConsecutiveFailures)
   RUN_MERGE=$(config_get autonomy.merge)
   RUN_ESCALATE=$(config_get autonomy.escalate)
   RUN_TIMEOUT=$(config_get autonomy.sessionTimeout)
   [[ $RUN_TIMEOUT =~ ^[1-9][0-9]*$ ]] && [ "$RUN_TIMEOUT" -le 1440 ] ||
     die "autonomy.sessionTimeout must be a whole number of minutes from 1 to 1440, not $RUN_TIMEOUT"
-  RUN_PROTECTION=$(jq -r '.github.protection // empty' "$file")
-  RUN_REQUIRED=$(jq -r 'if .github.requiredChecks == false then "false" else "true" end' "$file")
+  RUN_PROTECTION=$(jq -r '.github.protection // empty' <<<"$cfg")
+  RUN_REQUIRED=$(jq -r 'if .github.requiredChecks == false then "false" else "true" end' <<<"$cfg")
   RUN_CLAUDE=$(agent_bin)
   RUN_SLUG=$(repo_slug)
   # The main checkout, even when run from a ticket worktree (they live in its .git, or beside it).
@@ -1471,7 +1484,10 @@ run_prepare() {
   run_guards "$(git rev-parse --path-format=absolute --git-common-dir)"
   # Protected zones as the base branch has them; a branch cannot edit its own.
   RUN_GLOBS='[]' RUN_ZONES_KNOWN=false
-  if git cat-file -e "$RUN_BASE:.claude/senior-mode.json" 2>/dev/null; then
+  if [ "$invalid" = true ]; then
+    RUN_ZONES_KNOWN=true
+    RUN_GLOBS=$(jq -c '.protected // []' <<<"$cfg")
+  elif git cat-file -e "$RUN_BASE:.claude/senior-mode.json" 2>/dev/null; then
     RUN_ZONES_KNOWN=true
     RUN_GLOBS=$(git show "$RUN_BASE:.claude/senior-mode.json" | jq -c '.protected // []') || RUN_GLOBS=null
   fi

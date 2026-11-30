@@ -353,7 +353,7 @@ config_resolve() { # [--validate]
 # Read by the daemon (config_from_base) it is validated first: a valid one is kept as the snapshot
 # <git common dir>/senior-mode/config.valid.json; an invalid one (a bad key, an unknown profile, a lift without
 # its ADR) leaves the snapshot in force, with one line on stderr per distinct fault, and says so again when a valid
-# one returns. With no snapshot yet, the keys stand but the process falls back to the plugin's strict profile.
+# one returns. With no snapshot yet, the plugin's defaults and its strict profile are in force.
 # SENIOR_MODE_CONFIG_MEMO (set by the tests only): a directory where each process keeps the merged config it read, under
 # the stamp of its inputs (the layer files, the refs), so that the many reads of one run cost one resolution.
 config_effective() {
@@ -419,8 +419,9 @@ config_effective_read() {
     new=$(jq -nc --arg c "$commit" --argjson m "$merged" '{commit: $c, config: $m}')
     if [ "$new" != "$(cat "$snap" 2>/dev/null)" ]; then
       mkdir -p "$common/senior-mode"
-      printf '%s\n' "$new" >"$snap.tmp.$$" && mv "$snap.tmp.$$" "$snap"
+      state_put "$snap" "$new"
     fi
+    rm -f "$common/senior-mode/config.unusable"
     if [ -f "$marker" ]; then
       rm -f "$marker"
       echo "senior-mode: config: valid again, the new config is in force" >&2
@@ -432,18 +433,45 @@ config_effective_read() {
   if [ -f "$snap" ]; then
     merged=$(jq -c .config "$snap")
     say="keeping the last valid config (commit $(jq -r '.commit[0:7]' "$snap"))"
+    rm -f "$common/senior-mode/config.unusable"
   else
-    merged=$(jq -c --argjson g "$CONFIG_GATES" ".merged | $strict" <<<"$res")
-    say="no valid config yet: the keys stand, the process is the plugin's strict profile"
+    # No valid config yet: the plugin defaults and the strict profile, plus the guard lists of every layer that parses (they
+    # only tighten, as in the merge of the layers; an entry that is not a string is dropped, not the list). A layer that does not
+    # parse may hold guards that are unknown: nothing then runs until a config parses (config_unusable).
+    merged=$(jq -nc --argjson d "$DEFAULTS" --argjson g "$CONFIG_GATES" --argjson layers "$(jq -c '[.layers[].config]' <<<"$res")" "
+      def uniq: reduce .[] as \$x ([]; if index([\$x]) then . else . + [\$x] end);
+      \$d | $strict
+      | reduce [[\"protected\"], [\"secrets\"], [\"envGuard\", \"forbidden\"]][] as \$p (.;
+          setpath(\$p; [\$layers[] | (try getpath(\$p) catch null) | select(type == \"array\") | .[] | select(type == \"string\" and length > 0)] | uniq))")
+    say="no valid config yet: running on the plugin defaults and the guard lists (protected, secrets, envGuard.forbidden) of the config"
+    text=$(jq -r '[.findings[] | select(.level == "error" and .message == "not a JSON object") | .layer] | unique | join(", ")' <<<"$res")
+    if [ -n "$text" ]; then
+      say="no valid config yet and the $text layer is not a JSON object: the guards are unknown, no session starts and nothing merges until it parses"
+      mkdir -p "$common/senior-mode"
+      state_put "$common/senior-mode/config.unusable" "the $text layer of the configuration is not a JSON object (senior-mode config validate)"
+    else
+      rm -f "$common/senior-mode/config.unusable"
+    fi
   fi
   fp=$(sha256 "$errors")
   if [ "$(cat "$marker" 2>/dev/null)" != "$fp" ]; then
     mkdir -p "$common/senior-mode"
-    printf '%s' "$fp" >"$marker"
+    printf '%s' "$fp" | state_write "$marker"
     echo "senior-mode: config: invalid ($(jq -r '.[0] | "\(.path): \(.message)"' <<<"$errors")); $say" >&2
   fi
   config_cache_put "$cache" "$key" "$merged"
   printf '%s\n' "$merged"
+}
+
+# Whether no session may start (serve holds, run refuses): the config of the base branch is invalid, no valid one was ever kept and
+# a layer is not JSON, so the repository's guards cannot be known. Prints why. The marker is left by config_effective, which is read
+# first.
+config_unusable() {
+  local common
+  config_from_base || return 1
+  config_effective >/dev/null || true
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+  [ -s "$common/senior-mode/config.unusable" ] && cat "$common/senior-mode/config.unusable"
 }
 
 config_cache_put() { # file key merged

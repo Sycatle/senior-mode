@@ -252,7 +252,7 @@ mkdir -p "$repo/.claude"
 fields='{"Status": {"id": "F_S", "options": {"Ready": "o1", "In progress": "o2", "In review": "o3", "Backlog": "o0", "Done": "o4"}}}'
 config() {
   jq -n --argjson f "$fields" --argjson a "$1" '{project: {id: "PVT_1", owner: "acme", number: 3, fields: $f}, autonomy: ({maxTickets: 3, parallel: 1, maxConsecutiveFailures: 2, merge: false} + $a), wip: 1, bestOf: {n: 2}, process: {profile: "strict"}}
-    + $ARGS.named' ${2:+--argjson github "$2"} ${3:+--argjson agent "$3"} ${4:+--argjson commit "$4"} >"$repo/.claude/senior-mode.json"
+    + ($ARGS.named | del(.f, .a))' ${2:+--argjson github "$2"} ${3:+--argjson agent "$3"} ${4:+--argjson commit "$4"} >"$repo/.claude/senior-mode.json"
   git -C "$repo" add -A
   git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "chore: config" --allow-empty
   git -C "$repo" push -q origin main
@@ -611,6 +611,29 @@ run || fail "H: run failed: $(cat "$work/out")"
 grep -q 'pr merge' "$GH_LOG" && fail "H: merged a pull request that touches a protected zone"
 grep -q 'Waiting for a human.*#44.*protected zone (auth/session.ts)' "$work/out" ||
   fail "H: report misses the protected zone: $(cat "$work/out")"
+
+# H2 (#444): the base branch's config is invalid but parses, and no valid one was kept: the plugin defaults stand with the guard lists of
+# the config (a malformed entry is dropped alone; the glob itself is checked in test-serve-config.sh), and the defaults hold no
+# github.protection, so nothing merges; a config that is not JSON stops run.
+config '{"merge": true}' '{"protection": "ruleset"}'
+jq '.protected = ["auth/**", 3] | .wipp = 1' "$repo/.claude/senior-mode.json" >"$work/c" && mv "$work/c" "$repo/.claude/senior-mode.json"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -qam "chore: invalid config with a protected zone" && git -C "$repo" push -q origin main
+rm -f "$repo"/.git/senior-mode/config.valid.json "$repo"/.git/senior-mode/config.cache.json "$repo"/.git/senior-mode/config.invalid
+board 47 '[]'
+session 47-sonnet delivered pr
+echo "$green" >"$FIX/status-47"
+printf 'src/session.ts\nauth/session.ts\n' >"$FIX/files-147"
+run || fail "H2: run failed: $(cat "$work/out")"
+grep -q 'pr merge' "$GH_LOG" && fail "H2: merged a pull request that touches a protected zone of an invalid config"
+grep -q 'Waiting for a human.*#47' "$work/out" || fail "H2: the pull request is not reported as waiting: $(cat "$work/out")"
+printf '{ not json\n' >"$repo/.claude/senior-mode.json"
+git -C "$repo" -c user.name=t -c user.email=t@t commit -qam "chore: broken config" && git -C "$repo" push -q origin main
+rm -f "$repo"/.git/senior-mode/config.valid.json "$repo"/.git/senior-mode/config.cache.json "$repo"/.git/senior-mode/config.invalid
+board 48 '[]'
+session 48-sonnet delivered pr
+run && fail "H2: run went on with a configuration that is not JSON"
+grep -q 'not a JSON object' "$work/out" || fail "H2: no clear message: $(cat "$work/out")"
+[ ! -s "$CLAUDE_LOG" ] || fail "H2: a session started: $(cat "$CLAUDE_LOG")"
 
 # K: ci and review green but the security status is missing or not success: no merge, and the report
 # names it. A security status that is success merges (A, #10).

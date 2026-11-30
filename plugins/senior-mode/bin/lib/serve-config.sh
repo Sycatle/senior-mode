@@ -3,8 +3,9 @@
 # (the loop runs it before the poll) sets the variables serve_loop read at its start, so a merged change of
 # autonomy.parallel, the hourly limits, the breaker or the protected list is in force at the next poll. The sessions that run are
 # not touched: a lower autonomy.parallel only holds back the launches until fewer sessions run (serve_can_launch). SIGHUP wakes the
-# loop at once. Only a config that validates is applied: an invalid one is #444's (config_effective keeps the last valid snapshot
-# and alerts once), so the settings stand. What serve runs with is kept in <serve dir>/config.running, for `status`.
+# loop at once. Only a config that validates is applied: with an invalid one the settings stand (#444: config_effective keeps the last
+# valid snapshot, or the plugin defaults without one, and serve_config_watch sends one `config` alert, then one `recovered` alert
+# when a valid config returns). What serve runs with is kept in <serve dir>/config.running, for `status`.
 
 # The keys read at every poll: <key>:<variable>:<minimum whole number>. The variables are serve_loop's own (dynamic scope).
 SERVE_CONFIG_INTS=(
@@ -89,6 +90,42 @@ serve_config_ok() {
   esac
 }
 
+# The alerts of #444: one `config` alert per fault of the base branch's config (the key path and the error of each finding), however
+# many polls follow, and one `recovered` alert when a valid config comes back. The fingerprint of the fault that was sent is kept in
+# <serve dir>/config.alerted, so that a status or a session that read the config first does not take the alert away. Never fatal.
+# shellcheck disable=SC2016 # a jq program, not shell
+serve_config_watch() {
+  local common fp prev why
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  fp=$(cat "$common/senior-mode/config.invalid" 2>/dev/null) || fp=""
+  prev=$(cat "$SERVE_DIR/config.alerted" 2>/dev/null) || prev=""
+  if [ -n "$fp" ]; then
+    [ "$fp" != "$prev" ] || return 0
+    why=$(SENIOR_MODE_CONFIG_SOURCE=base config_resolve --validate 2>/dev/null |
+      jq -r '[.findings[] | select(.level == "error") | "\(.path): \(.message)"] | .[:3] | join("; ")' 2>/dev/null) || why=""
+    notify config "" "the config of the base branch is invalid (${why:-see senior-mode config validate}); serve keeps $([ -f "$common/senior-mode/config.valid.json" ] && echo "the last valid one" || echo "the plugin defaults")" || true
+    printf '%s' "$fp" | state_write "$SERVE_DIR/config.alerted"
+  elif [ -n "$prev" ]; then
+    notify recovered "" "the config of the base branch is valid again, serve uses it" || true
+    rm -f "$SERVE_DIR/config.alerted"
+  fi
+}
+
+# The hold of cause `config` (#444): with no valid config kept and a layer that is not JSON, the guards of the repository are unknown,
+# so no session starts and nothing merges (serve_poll stops there too). The daemon stays up, and the hold is lifted here as soon as
+# the config parses again.
+serve_config_gate() {
+  local why
+  if why=$(SENIOR_MODE_CONFIG_SOURCE=base config_unusable); then
+    serve_hold_set config "$why"
+    # This step is the probe of the hold, at every poll: serve_hold does not probe it again.
+    [ "$(serve_held cause)" != config ] || state_update serve_hold_next "$(($(serve_now) + 3600))" "$why" || true
+  elif [ "$(serve_held cause)" = config ]; then
+    rm -f "$SERVE_DIR/held"
+    echo "serve: the configuration parses again, launching again" >&2
+  fi
+}
+
 # SIGHUP: the loop's sleep ends and the next turn reloads at once.
 serve_config_hup() {
   SERVE_HUP=true
@@ -109,8 +146,14 @@ serve_step_05_config_reload() {
     why=" (SIGHUP)"
     SERVE_HUP=false
   fi
-  # An invalid config: the settings stand, and #444 said why once. Nothing is reloaded.
-  values=$(serve_config_values) || return 0
+  # An invalid config: the settings stand, and serve_config_watch said why once. Nothing is reloaded.
+  values=$(serve_config_values) || {
+    serve_config_watch
+    serve_config_gate
+    return 0
+  }
+  serve_config_watch
+  serve_config_gate
   while IFS=$'\t' read -r k v; do
     [ "${SERVE_CFG[$k]-}" != "$v" ] || continue
     if [ "$first" = true ]; then

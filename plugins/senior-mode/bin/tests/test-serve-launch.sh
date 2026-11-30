@@ -246,10 +246,11 @@ started 63 || fail "Z: the disjoint #63 did not start: $(cat "$CLAUDE_LOG")"
 (cd "$repo" && "$cli" serve --bogus) >"$work/out" 2>&1 && fail "I: an unknown option was accepted"
 grep -q 'usage:.*serve' "$work/out" || fail "I: usage does not name serve: $(cat "$work/out")"
 config '{}' '{"interval": 0}'
-# With a last valid config the daemon keeps it (test-config-layers.sh); with none, the keys stand and serve refuses.
+# With a last valid config the daemon keeps it (test-config-layers.sh); with none it runs on the plugin defaults (#444) and says so.
 rm -f "$repo"/.git/senior-mode/config.valid.json "$repo"/.git/senior-mode/config.cache.json
-once && fail "I: serve.interval 0 accepted"
-grep -q 'serve.interval must be' "$work/out" || fail "I: bad interval not explained: $(cat "$work/out")"
+once || fail "I: serve.interval 0 stopped serve: $(cat "$work/out")"
+grep -q 'serve.interval: 0 is below the minimum 1.*plugin defaults' "$work/out" || fail "I: bad interval not explained: $(cat "$work/out")"
+grep -q 'polling every 60s' "$work/out" || fail "I: serve did not run on the default interval: $(cat "$work/out")"
 echo '{}' >"$repo/.claude/senior-mode.json"
 [ "$(cd "$repo" && "$cli" config get serve.interval)" = 60 ] &&
   [ "$(cd "$repo" && "$cli" config get serve.grace)" = 600 ] &&

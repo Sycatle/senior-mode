@@ -27,7 +27,8 @@ Idea: $ARGUMENTS, else the user's request (ask in one line if neither). Write in
 6. **Acceptance.** Show the problem, the criteria and each ADR's decision in a few lines and ask to
    accept: spec and ADRs become `accepted`, else stay `draft` / `proposed`. L needs an explicit yes.
    Nobody to ask: reference "Headless".
-7. **Tickets.** `ops` agent creates them (reference), blockers first. Rerunning is safe.
+7. **Tickets.** `ops` agent creates them (reference), blockers first. Rerunning is safe. An idea that
+   changes a contract across repositories is a cross-repo epic (reference "Cross-repo epic").
 8. **Record.** Number the ADRs from `origin/main` (reference), commit (skill `commit`,
    `docs(spec): ...`), push, open a pull request.
 9. **Ready.** Once merged and the spec accepted, apply skill `ready` to each slice; until then they

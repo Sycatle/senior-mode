@@ -21,6 +21,9 @@ and tests belong to other agents.
   entry points, and the protection chosen for each threat; or say why it is empty for this change.
 - Split into vertical slices: each ticket delivers something observable end to end, is size S or M,
   and lists its blocked-by dependencies. No ticket for "add the layer X".
+- A change that crosses repositories is a cross-repo epic: the epic's `## Contract` (Name, Version, Compatible, Remove when) and
+  tickets labelled `contract:produce`, `contract:consume` (the version it moves to) and `contract:remove`, each with the Paths of
+  its own repository; blocked-by runs produce, every consume, remove. Each repository stays deployable at every step.
 - Questions only the user can answer go back to the caller as questions with a recommended answer;
   never invent a product decision.
 - Output the board's exact values for each ticket: size `S` or `M`, priority one of `P0 now`,

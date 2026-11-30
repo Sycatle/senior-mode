@@ -388,7 +388,10 @@ needs-decision|d93f0b|Waiting for the answer to a question the session could not
 blocked|b60205|Blocked by something outside this ticket
 security|ee0701|A security risk, with its Severity on the board
 triage|fbca04|External report, not qualified yet: serve never picks it
-qualified|0e8a16|Qualified by a collaborator: serve may pick it though its author is external'
+qualified|0e8a16|Qualified by a collaborator: serve may pick it though its author is external
+contract:produce|1d76db|Cross-repo epic: adds the new path of the contract; the old one keeps working
+contract:consume|5319e7|Cross-repo epic: moves one consumer to the new contract version
+contract:remove|b60205|Cross-repo epic: removes the old path once every consumer has moved'
 TYPE_LABELS='type:feature|a2eeef|New capability for users
 type:bug|d73a4a|Something does not work as specified
 type:task|c5def5|Work that is neither a feature nor a bug

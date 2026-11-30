@@ -8,6 +8,7 @@ DEFAULTS='{
   "sandbox": { "mode": "auto", "runtime": "auto", "image": "", "credentialFile": "~/.config/senior-mode/credentials.env", "memory": "4g", "cpus": "2", "pids": 512 },
   "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60, "heartbeat": { "url": "", "interval": 300 } },
   "decision": { "ttl": "168h" },
+  "hooks": { "timeout": 30, "maxConcurrent": 4, "maxAge": 3600, "env": [], "enable": [], "on": [] },
   "agent": { "command": "claude" },
   "commit": { "coAuthor": true },
   "release": { "summary": true, "summaryLanguage": "en" },

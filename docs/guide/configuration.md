@@ -85,6 +85,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `retro.routing.costMargin` | `0.2` | Saving in mean cost per session (API-equivalent dollars), a fraction above 0 and up to 1, that makes `retro` propose a cheaper model that has no lower first-pass rate: 0.2 is 20% |
 | `models` | `[]` | Routing rows of the [model routing table](#model-routing-table): `{role, size, type, model, effort, provider, tier, escalate, fallback, budget}` (`model` required). [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304). The launch of sessions does not read the rows yet (#762) |
 | `roles` | `{}` | Custom [roles](#custom-roles), by name: `{agent, kind, blocking, checklist, model, effort, when, always, position, budget}` (`agent` and `kind` required). `config validate` checks the name, the trigger, the agent file on the base branch and a reviewer's tools; `role_select` picks the roles of a ticket and a diff. The launch of role sessions is not there yet |
+| `hooks` | `{timeout: 30, maxConcurrent: 4, maxAge: 3600, env: [], enable: [], on: []}` | [Event hooks](#event-hooks): a script (`run`) or a URL (`url`) per event, with `block`, `timeout`, `onError`, `version`, `when` and `secretEnv`. `config validate` checks the names, the events, `block`, the path of a script and the secrets. The delivery of the events is not there yet |
 | `bestOf.n` | `1` | Candidates [`serve`](autonomy.md#best-of-n) tries for a ticket whose pull request still has changes requested after its 2 fix rounds, that pull request being the first (1 to 3; `1`, the default, turns it off) |
 | `commands.coverage` | the preset's | Command that runs the tests and writes the report of `ratchet.coverage.report`: lcov from the runner (vitest, jest, c8) for node, `coverage xml` for python, `go test -coverprofile` converted to Cobertura with `gocover-cobertura` for go, `cargo llvm-cov --lcov` for rust. It is not a check, and a coverage command the project already has is kept |
 | `ratchet.lint.command` | the preset's | Lint command whose output the [ratchet](#ratchet-for-legacy-code) reads, in a machine format: ESLint (`--format json`), ruff (`--output-format json`), golangci-lint (`--out-format json`), clippy (`--message-format json`), or a list of `{ "file", "rule", "line" }`; the presets of node, python, go and rust have one, the generic preset none |
@@ -468,6 +469,34 @@ against the files of the diff, or, for a step before the work, against the ticke
 function of the ticket, the diff and the configuration, in the order of `roles`. The pull request body gets a `## Roles` block that
 lists each selected role with the dimensions that matched (`paths, labels, sizes`). The sessions of the roles are launched by a
 later release (#405).
+
+### Event hooks
+
+`hooks.on` lists the hooks that the daemon calls on its events (`ticket.starting`, `ticket.started`, `pr.opened`,
+`review.finished`, `pr.merging`, `pr.merged`, `needs-human`, `daemon.alert`, `release.published`):
+
+```json
+"hooks": {
+  "timeout": 30, "maxConcurrent": 4, "maxAge": 3600, "env": ["SLACK_WEBHOOK_URL"],
+  "on": [
+    { "name": "slack", "event": ["needs-human", "release.published"], "run": ".claude/senior-mode/hooks/slack.sh" },
+    { "name": "freeze", "event": "pr.merging", "run": ".claude/senior-mode/hooks/freeze.sh", "block": true, "timeout": 10 },
+    { "name": "audit", "event": "pr.merged", "url": "https://hooks.example.com/sm", "secretEnv": "AUDIT_SECRET",
+      "when": { "sizes": ["M", "L"] } }
+  ]
+}
+```
+
+A hook has a `name` (`[a-z0-9-]+`, unique), one or a list of `event` (no wildcard) and exactly one of `run` and `url`. `run` is a
+script under `.claude/senior-mode/hooks/`: no `..`, no symlink on the path. `url` is https, or http for localhost. `block: true`
+is for `ticket.starting` and `pr.merging` only, and for a `run` hook only. A secret is named by variable (`secretEnv`,
+`hooks.env`), never written: a value that looks like a token or a credentialed URL is an error, and `config validate` does not print
+it. A misspelt key names the closest one (`hooks.on[0].evnet: unknown key, did you mean event`).
+
+The payload of an event is one JSON object (`plugins/senior-mode/schema/hook-event.v1.json`, one frozen example per event in
+`plugins/senior-mode/schema/fixtures/v1/`): numbers, titles, labels, sizes, paths, URLs and `external`, never an issue or pull
+request body or a comment. Its `id` is a hash of the event, its subject and its sequence, so a replay has the same id. The daemon
+writes each event to `events/pending/<id>.json` of its state directory before it goes on. Running the hooks comes in a later release.
 
 ### Diagnosing the configuration
 

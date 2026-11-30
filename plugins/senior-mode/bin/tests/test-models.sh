@@ -163,5 +163,16 @@ run config validate && fail "a fallback with no model passes"
 config '{"models": [{"role": "implementer", "model": "sonnet", "budget": {"cost": -1}}]}'
 run config validate && fail "a negative budget passes"
 
+# --- A cost budget needs a price (#762). ---------------------------------------------------------------------------------
+config '{"models": [{"role": "implementer", "model": "qwen3-coder", "tier": 2, "budget": {"cost": 5, "sessions": 3}}]}'
+run config validate || fail "a cost budget on an unpriced model is refused: $(cat "$work/out")"
+grep -q '^warning: .*qwen3-coder.*no price: budget.cost is not enforced' "$work/out" || fail "the missing price is not warned: $(cat "$work/out")"
+config '{"models": [{"role": "implementer", "model": "sonnet", "budget": {"cost": 5}}]}'
+run config validate || fail "a cost budget on sonnet is refused: $(cat "$work/out")"
+grep -q 'no price' "$work/out" && fail "a priced model is warned about: $(cat "$work/out")"
+config '{"models": [{"role": "implementer", "model": "qwen3-coder", "tier": 2, "budget": {"sessions": 3}}]}'
+run config validate || fail "a session budget on an unpriced model is refused: $(cat "$work/out")"
+grep -q 'no price' "$work/out" && fail "a budget with no cost is warned about: $(cat "$work/out")"
+
 [ "$failures" -eq 0 ] && echo "test-models: all passed"
 exit "$failures"

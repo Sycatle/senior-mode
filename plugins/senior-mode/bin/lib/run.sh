@@ -234,10 +234,22 @@ run_session_id() {
 # leave <n>.exit, and run would wait for the whole timeout.
 # shellcheck disable=SC2016 # lines of the script, expanded when it runs
 run_launch() {
-  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid="" mode idflag=--session-id prompt=$RUN_DIR/$1.prompt
+  local n=$1 model=$2 script=$RUN_DIR/$1.sh cmd rc=0 line dir fmt=json sid="" mode idflag=--session-id prompt=$RUN_DIR/$1.prompt why
   local -a SESSION_FLAGS
   # The session this one follows, if it was stopped, is in the ledger before its files are replaced (#460).
   ledger_append "$n"
+  # The budget of the role's row (#762) is checked between sessions: used up, the role stops, needs-human with the cause `budget`;
+  # the ticket's own failures are not counted.
+  if ! why=$(model_budget "$n"); then
+    RUN_MODEL[$n]=${RUN_MODEL[$n]:-$model}
+    model_hold "$n" "$why"
+    case ${RUN_ROLE[$n]:-ticket} in reviewer | integrator | framer) ;; *) run_record "$n" failed "$why" ;; esac
+    return 1
+  fi
+  # The model of the role's row, its escalation and fallback, its effort and wall clock (#762); the caller's model stands for the plugin's rows.
+  model_pick "$n" "$model"
+  model=$MODEL_PICK
+  if [ -n "$MODEL_MINUTES" ]; then RUN_MINUTES[$n]=$MODEL_MINUTES; else unset 'RUN_MINUTES[$n]'; fi
   # A session that follows an interrupted one resumes it, or starts again from a checkpoint (#388).
   mode=$(run_relaunch "$n")
   [ -z "$mode" ] || prompt=$RUN_DIR/$n.relaunch
@@ -252,10 +264,14 @@ run_launch() {
   fi
   RUN_MODEL[$n]=$model
   RUN_STARTED[$n]=$SECONDS
+  # A session that resumes after a transient end or a stop is the same session: not counted for budget.sessions.
+  [ -n "$mode" ] || [ -e "$RUN_DIR/$n.retry" ] || model_count_add "$n" "$(model_role "$n")" sessions
   dir=${RUN_CWD[$n]:-${RUN_WT[$n]}}
   run_session_flags "$dir"
-  # A framing session (#585) is an architect's at medium effort.
-  [ "${RUN_ROLE[$n]:-}" != framer ] || [ "$(config_get agent.command)" != claude ] || SESSION_FLAGS+=(--effort medium)
+  # A framing session (#585) is an architect's at medium effort; a configured row sets its own.
+  if [ "$(config_get agent.command)" = claude ]; then
+    if [ -n "$MODEL_EFFORT" ]; then SESSION_FLAGS+=(--effort "$MODEL_EFFORT"); elif [ "${RUN_ROLE[$n]:-}" = framer ]; then SESSION_FLAGS+=(--effort medium); fi
+  fi
   run_trust "$dir"
   # claude prints a stream, whose rate_limit_event lines are the usage window (#748): run_session_result cuts the file down to the result.
   [ "$(config_get agent.command)" != claude ] || fmt='stream-json --verbose'
@@ -428,6 +444,7 @@ run_start() {
     echo "#$1: its previous session is still running; not resumed" >&2
     return 1
   fi
+  model_gate "$1" implementer || return 1
   run_open "$1" || return 1
   rm -f "$RUN_DIR/$1.batch"
   run_timebox "$1"
@@ -792,8 +809,8 @@ The branch \`${RUN_BRANCH[$n]}\` is kept in the worktree \`${RUN_WT[$n]}\`. A pe
 # retried on Opus: ADR 0014 escalates failed work, not a stuck session. Its Status stays In progress,
 # needs-human is the signal.
 run_timeout() {
-  local n=$1 reason
-  reason="timed out after $RUN_TIMEOUT minute$([ "$RUN_TIMEOUT" -eq 1 ] || echo s)"
+  local n=$1 reason limit=${RUN_MINUTES[$1]:-$RUN_TIMEOUT}
+  reason="timed out after $limit minute$([ "$limit" -eq 1 ] || echo s)"
   run_kill "$n" "#$n"
   run_halt "$n" "$reason" "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" \
     "An autonomous senior-mode run stopped this ticket's session (autonomy.sessionTimeout)" "The session log is"
@@ -1100,12 +1117,12 @@ run_finish_batch() {
       done_=("${keep[@]}")
     fi
   fi
-  if [ ${#done_[@]} -eq 0 ] && [ ${#narrow[@]} -eq 0 ] && [ "$RUN_ESCALATE" = true ] && [ "${RUN_MODEL[$n]}" = sonnet ] && [[ ${out[*]} != *outgrown:* ]] && [[ ${out[*]} != *decision:* ]] && [[ ${out[*]} != *blocked:* ]] && [[ ${out[*]} != *duplicate:* ]] && [[ ${out[*]} != *"failed: environment:"* ]]; then
+  if [ ${#done_[@]} -eq 0 ] && [ ${#narrow[@]} -eq 0 ] && [[ ${out[*]} != *outgrown:* ]] && [[ ${out[*]} != *decision:* ]] && [[ ${out[*]} != *blocked:* ]] && [[ ${out[*]} != *duplicate:* ]] && [[ ${out[*]} != *"failed: environment:"* ]] && model_retry "$n"; then
     why=${out[$n]#failed: }
-    printf '\nA first attempt on Sonnet gave up: %s\nIts work is in this worktree; build on it or reset it.\n' "$why" | state_append "$RUN_DIR/$n.prompt"
+    printf '\nA first attempt on %s gave up: %s\nIts work is in this worktree; build on it or reset it.\n' "${RUN_MODEL[$n]}" "$why" | state_append "$RUN_DIR/$n.prompt"
     RUN_ESCALATED[$n]=true
     RUN_REASON[$n]=$why
-    run_launch "$n" opus || return 0
+    run_launch "$n" "$MODEL_NEXT" || return 0
     return 1
   fi
   if [ ${#done_[@]} -gt 0 ]; then
@@ -1198,13 +1215,13 @@ run_finish() {
     duplicate:*) run_duplicate "$n" "${outcome#duplicate: }" ;;
     *)
       # An environment that Opus would meet again (#632) is not retried.
-      if [ "$RUN_ESCALATE" = true ] && [ "${RUN_MODEL[$n]}" = sonnet ] && [[ $outcome != "failed: environment:"* ]]; then
-        printf '\nA first attempt on Sonnet gave up: %s\nIts work is in this worktree; build on it or reset it.\n' \
-          "${outcome#failed: }" | state_append "$RUN_DIR/$n.prompt"
+      if [[ $outcome != "failed: environment:"* ]] && model_retry "$n"; then
+        printf '\nA first attempt on %s gave up: %s\nIts work is in this worktree; build on it or reset it.\n' \
+          "${RUN_MODEL[$n]}" "${outcome#failed: }" | state_append "$RUN_DIR/$n.prompt"
         RUN_ESCALATED[$n]=true
         RUN_REASON[$n]=${outcome#failed: }
         # A window that did not start has failed the ticket: it is finished, not going on.
-        run_launch "$n" opus || return 0
+        run_launch "$n" "$MODEL_NEXT" || return 0
         return 1
       fi
       run_record "$n" failed "${outcome#failed: }"
@@ -1477,20 +1494,26 @@ run_token_new() {
 # for a session script that is gone without its exit file (serve: an API error is not a failure, #819).
 # SENIOR_MODE_TIMEOUT_UNIT: seconds in a minute of autonomy.sessionTimeout (default 60), for the tests.
 run_reap() {
-  local n still=()
+  local n still=() rc
   for n in "${running[@]}"; do
     if [ -f "$RUN_DIR/$n.exit" ]; then
       run_session_result "$n"
       ledger_append "$n"
       fault_point after-exit-read
       if [ -n "${RUN_ON_EXIT:-}" ] && "$RUN_ON_EXIT" "$n"; then continue; fi
+      # run alone reads a rejected model here (serve_end does under serve): relaunched on the default row, or held.
+      if [ -z "${RUN_ON_EXIT:-}" ]; then
+        rc=0
+        model_rejected_end "$n" || rc=$?
+        case $rc in 1) still+=("$n"); continue ;; 2) continue ;; esac
+      fi
       "${RUN_FINISH:-run_finish}" "$n" && continue
     elif [ -f "$RUN_DIR/$n.timebox" ] && [ $((SECONDS - RUN_STARTED[$n])) -ge $(($(cat "$RUN_DIR/$n.timebox") * ${SENIOR_MODE_TIMEOUT_UNIT:-60})) ]; then
       run_spike_stop "$n"
       continue
     elif [ -n "${RUN_WATCH:-}" ] && "$RUN_WATCH" "$n"; then
       continue
-    elif [ $((SECONDS - RUN_STARTED[$n])) -ge $((RUN_TIMEOUT * ${SENIOR_MODE_TIMEOUT_UNIT:-60})) ]; then
+    elif [ $((SECONDS - RUN_STARTED[$n])) -ge $((${RUN_MINUTES[$n]:-$RUN_TIMEOUT} * ${SENIOR_MODE_TIMEOUT_UNIT:-60})) ]; then
       run_timeout "$n"
       continue
     elif run_dead "$n"; then
@@ -1509,7 +1532,7 @@ run_reap() {
 run() {
   local max="" parallel="" n size title t left batch
   local -a queue=() running=() RUN_MERGED=() RUN_NOT_DONE=() RUN_REVIEWED=() RUN_NOT_REVIEW=() RUN_WAITING=() RUN_FAILED=() RUN_PRS=()
-  local -A RUN_TITLE=() RUN_BRANCH=() RUN_WT=() RUN_MODEL=() RUN_ESCALATED=() RUN_REASON=() RUN_STARTED=() RUN_ROLE=() RUN_CWD=() RUN_BATCH=() RUN_SIZE=()
+  local -A RUN_TITLE=() RUN_BRANCH=() RUN_WT=() RUN_MODEL=() RUN_ESCALATED=() RUN_REASON=() RUN_STARTED=() RUN_ROLE=() RUN_CWD=() RUN_BATCH=() RUN_SIZE=() RUN_MINUTES=()
   local RUN_TOKEN RUN_SLUG RUN_BASE RUN_DIR RUN_ROOT RUN_STAMP RUN_CLAUDE RUN_MERGE RUN_ESCALATE RUN_MAXFAIL RUN_PROTECTION RUN_REQUIRED RUN_GLOBS RUN_ZONES_KNOWN RUN_TIMEOUT
   local RUN_FAILS=0 RUN_STOP=""
   while [ $# -gt 0 ]; do
@@ -1570,7 +1593,7 @@ run() {
     # The nap stops at the first timeout to come.
     left=$((RUN_TIMEOUT * ${SENIOR_MODE_TIMEOUT_UNIT:-60}))
     for n in "${running[@]}"; do
-      t=$((RUN_TIMEOUT * ${SENIOR_MODE_TIMEOUT_UNIT:-60} - (SECONDS - RUN_STARTED[$n])))
+      t=$((${RUN_MINUTES[$n]:-$RUN_TIMEOUT} * ${SENIOR_MODE_TIMEOUT_UNIT:-60} - (SECONDS - RUN_STARTED[$n])))
       [ "$t" -ge "$left" ] || left=$t
     done
     run_nap "$left"

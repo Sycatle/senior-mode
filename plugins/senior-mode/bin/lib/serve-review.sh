@@ -213,6 +213,8 @@ serve_changes() {
 # wrote the code. The implementer is read from the ticket's outcome file; a ticket with none was not Opus's.
 serve_review_model() {
   local impl
+  # A reviewer row of a layer above the plugin's chooses the model (#762); its floors are checked at the launch (model_gate).
+  model_configured "$1" reviewer && return 0
   [ "$(config_get review.crossModel)" = false ] && {
     echo opus
     return 0
@@ -228,6 +230,7 @@ serve_review() {
   local t=$1 pr=$2 sha=$3 ref=$4 again=${5:-} wt model
   model=$(serve_review_model "$t")
   serve_can_launch "$t" || return 0
+  model_gate "$t" reviewer || return 0
   git_bound fetch -q origin "$ref" 2>/dev/null || true
   wt=$(worktree_path "$RUN_ROOT" "review-$t")
   git worktree remove --force "$wt" 2>/dev/null || true

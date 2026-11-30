@@ -83,7 +83,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `retro.routing.minSessions` | `10` | Sessions of a role and size that the configured model, and the model it is compared with, each need before [`retro`](commands.md#retro) proposes a routing change (a positive whole number); below it, no proposal |
 | `retro.routing.rateMargin` | `0.1` | Gain in first-pass review rate (pull requests approved with no changes requested), a fraction above 0 and up to 1, that makes `retro` propose a stronger model: 0.1 is ten points |
 | `retro.routing.costMargin` | `0.2` | Saving in mean cost per session (API-equivalent dollars), a fraction above 0 and up to 1, that makes `retro` propose a cheaper model that has no lower first-pass rate: 0.2 is 20% |
-| `models` | `[]` | Routing rows of the [model routing table](#model-routing-table): `{role, size, type, model, effort, provider, tier, escalate, fallback, budget}` (`model` required). [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304). The launch of sessions does not read the rows yet (#762) |
+| `models` | `[]` | Routing rows of the [model routing table](#model-routing-table): `{role, size, type, model, effort, provider, tier, escalate, fallback, budget}` (`model` required). [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304). A row of the local, repository, organization or profile layer chooses the model of the sessions of its role, see [the launch](#model-routing-table) |
 | `roles` | `{}` | Custom [roles](#custom-roles), by name: `{agent, kind, blocking, checklist, model, effort, when, always, position, budget}` (`agent` and `kind` required). `config validate` checks the name, the trigger, the agent file on the base branch and a reviewer's tools; `role_select` picks the roles of a ticket and a diff. The launch of role sessions is not there yet |
 | `hooks` | `{timeout: 30, maxConcurrent: 4, maxAge: 3600, env: [], enable: [], on: []}` | [Event hooks](#event-hooks): a script (`run`) or a URL (`url`) per event, with `block`, `timeout`, `onError`, `version`, `when` and `secretEnv`. `config validate` checks the names, the events, `block`, the path of a script and the secrets. The delivery of the events is not there yet |
 | `bestOf.n` | `1` | Candidates [`serve`](autonomy.md#best-of-n) tries for a ticket whose pull request still has changes requested after its 2 fix rounds, that pull request being the first (1 to 3; `1`, the default, turns it off) |
@@ -147,6 +147,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `serve.backoffMax` | `900` | Seconds, the longest backoff after a transient end (before the jitter), and the longest launch backoff after sessions that died at startup |
 | `serve.unknownBackoffMax` | `60` | Minutes, the longest wait before `serve` retries a ticket whose session ended on an environment failure it does not recognise (`failed: environment: ...` with no known cause): 1, 2, 4... minutes, unless the plugin version or SHA or the head of the default branch changes first |
 | `serve.pendingReviewHours` | `12` | Hours after which a pull request that is behind its base and whose review is `pending` (approve, human merge) gets a fresh review. A review older than the last change of `CLAUDE.md` or `.claude/senior-mode.json` on the base branch gets one at once. |
+| `serve.fallbackAfter` | `3` | Transient ends (network, API 5xx) in a row of sessions on one model after which a ticket that ended so launches on the `fallback` of its `models` row. A session that ends for its own reasons resets the count. |
 | `serve.unknownMaxAttempts` | `3` | Launches of a ticket that ends on such a failure, with nothing changed, before it is labelled `needs-human` with the last output and not launched again until a change or `senior-mode serve --resume` |
 | `serve.callTimeout` | `60` | Seconds after which a `gh` call of `serve` is cut (a GraphQL call gets twice as much). The first cut of a poll ends the calls to GitHub of that poll, so a `gh` that never answers costs one timeout, not one per call; the poll goes on with what needs no GitHub and tries again at the next one. `SENIOR_MODE_GH_TIMEOUT` overrides it |
 | `serve.worker` | the hostname | The name of this machine's `serve` among the workers that share a board ([spec 327](../specs/327-parallelism-and-scale.md), section 8). It is the `worker` of the ticket leases `serve` holds and the name of the label `worker:<name>` that mirrors them |
@@ -436,8 +437,27 @@ its layer and why.
 `config validate` also checks the floors for every role, size and type: the model of `reviewer`, of `security` and of each
 blocking reviewer role differs from the implementer's and has a tier at least as high (`haiku` 1, `sonnet` 2, `opus` 3, a family
 name inside a full model id counts). A model of another family needs `tier` in its row, for the implementer's and the
-reviewers' rows. `escalate`, `fallback`, `budget` and `provider` are accepted by the schema; the launch of sessions reads the
-rows, their escalation, fallback and budget, in a later release (#762).
+reviewers' rows. `provider` is accepted by the schema and not read yet.
+
+A session launches on the row that resolves for its role, size and type: its `model`, and `effort` as `--effort`. A row of the
+plugin's layer leaves the model to the caller, so with no `models` key every session runs as it always did; only a row of a layer
+above it chooses.
+
+- `escalate`: `[{after, model, effort}]`. After `after` sessions of the role on the ticket that failed as the ticket's (a transient
+  end, a usage limit or a rejected model is not one), the next session uses the last step reached; a step never lowers the tier.
+  `autonomy.escalate: false` turns the steps off. The plugin's implementer row is ADR 0014's one retry on Opus (`after: 1`).
+- `fallback`: `{model, effort}`. After `serve.fallbackAfter` transient ends in a row on a model, a ticket that ended so resumes on
+  the fallback; a fresh ticket probes the first model again, and a session that ends for its own reasons resets the count.
+- `budget`: `sessions` (sessions of the role on the ticket, a resumed one not counted), `cost` (API-equivalent dollars of the
+  role's sessions on the ticket, from the ledger) and `minutes` (the wall clock of a session, instead of `autonomy.sessionTimeout`).
+  Checked between sessions: a used-up budget stops the role, the ticket is `needs-human` with the cause `budget`, the row and the
+  figures; it is not a failure for `autonomy.maxConsecutiveFailures`. A `cost` on a model with no price (`config validate` warns)
+  is not enforced.
+- A model that the CLI rejects (`issue with the selected model`, `model_not_found`): the session is not a failure; one `config` alert
+  names the row, and the ticket goes on with the plugin's row of that role. `status` lists the rejected rows (`rejectedRows`)
+  while they are configured. If the plugin's row is rejected too, or breaks a floor, the ticket is `needs-human` with the cause `config`.
+- The floors are checked again when a session is about to launch: a reviewer or security row that is the implementer's model or
+  below its tier holds the launch, with one `config` alert (the reviewer's ticket is `needs-human`, the implementer's stays Ready).
 
 ### Custom roles
 

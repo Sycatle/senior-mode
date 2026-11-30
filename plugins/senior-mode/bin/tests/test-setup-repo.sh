@@ -551,9 +551,9 @@ chmod +x "$work/rtbin/podman"
 rt_setup() { (PATH="$work/rtbin:$PATH" SENIOR_MODE_RUNTIME=podman bash -c 'cd "$1" && shift && "$@"' _ "$d" "$cli" setup repo "$@") >"$work/out" 2>"$work/err" || fail "setup exited non-zero: $(cat "$work/err")"; }
 rt_setup
 [ "$(jq -r '.sandbox.mode // "unset"' "$d/.claude/senior-mode.json")" = unset ] || fail "required written with a runtime and no unit"
-touch "$XDG_CONFIG_HOME/systemd/user/senior-mode-serve.service"
+touch "$XDG_CONFIG_HOME/systemd/user/senior-mode-serve@d.service"
 rt_setup
-[ "$(jq -r '.sandbox.mode // "unset"' "$d/.claude/senior-mode.json")" = required ] || fail "required not written with a runtime and the unit: $(cat "$work/out")"
+[ "$(jq -r '.sandbox.mode // "unset"' "$d/.claude/senior-mode.json")" = required ] || fail "required not written with a runtime and the unit of a clone: $(cat "$work/out")"
 jq '.sandbox.mode = "off"' "$d/.claude/senior-mode.json" >"$work/c" && mv "$work/c" "$d/.claude/senior-mode.json"
 rt_setup
 [ "$(jq -r '.sandbox.mode' "$d/.claude/senior-mode.json")" = off ] || fail "sandbox.mode off was changed"

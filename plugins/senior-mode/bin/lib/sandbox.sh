@@ -199,9 +199,10 @@ sandbox_toolchain() {
   esac
 }
 
-# Succeeds when the serve unit of this machine is installed (the file `serve --install` writes).
+# Succeeds when a serve unit of this machine is installed (a file `serve --install` writes: one per clone, or the
+# machine-wide one of before #571).
 sandbox_unit_installed() {
-  [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/senior-mode-serve.service" ]
+  compgen -G "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/senior-mode-serve[.@]*service" >/dev/null
 }
 
 # `setup repo` (#785): the Dockerfile stub of the project and the recorded sandbox mode, $1 the repository root, $2 the

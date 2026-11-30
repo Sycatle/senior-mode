@@ -59,19 +59,35 @@ context_load() {
   return 2
 }
 
-# The front matter of the specs, ADRs and notes under $1, as `file<TAB>key<TAB>value` rows (the keys the briefing
-# reads), and for a note the first heading of its body as the key `heading`.
+# The front matter of the files $2... (relative to the current directory), as `file<TAB>key<TAB>value` rows with $1 before the
+# file name (the keys the briefing reads), and for a note the first heading of its body as the key `heading`.
+context_fm_rows() {
+  local prefix=$1
+  shift
+  awk -v P="$prefix" '
+    FNR == 1 { fm = ($0 == "---"); body = 0; head = 0; next }
+    fm && $0 == "---" { fm = 0; body = 1; next }
+    fm && match($0, /^(id|title|status|paths|adrs|kind|verified|repos):[ \t]*/) {
+      v = substr($0, RLENGTH + 1); sub(/\r$/, "", v)
+      print P FILENAME "\t" substr($0, 1, index($0, ":") - 1) "\t" v; next }
+    body && !head && /^# / { head = 1; print P FILENAME "\theading\t" substr($0, 3) }' "$@"
+}
+
+# The front matter of the specs, ADRs and notes under $1, as `file<TAB>key<TAB>value` rows (context_fm_rows).
 context_rows() {
   local files
   mapfile -t files < <(cd "$1" && find docs/specs docs/adr docs/knowledge -maxdepth 1 -type f -name '*.md' 2>/dev/null | LC_ALL=C sort)
   [ "${#files[@]}" -gt 0 ] || return 0
-  (cd "$1" && awk '
-    FNR == 1 { fm = ($0 == "---"); body = 0; head = 0; next }
-    fm && $0 == "---" { fm = 0; body = 1; next }
-    fm && match($0, /^(id|title|status|paths|adrs|kind|verified):[ \t]*/) {
-      v = substr($0, RLENGTH + 1); sub(/\r$/, "", v)
-      print FILENAME "\t" substr($0, 1, index($0, ":") - 1) "\t" v; next }
-    body && !head && /^# / { head = 1; print FILENAME "\theading\t" substr($0, 3) }' "${files[@]}")
+  (cd "$1" && context_fm_rows "" "${files[@]}")
+}
+
+# The same for the notes and the ADRs of the organization layer in the directory $1 (org_files), as `org:knowledge/<file>` and
+# `org:adr/<file>`; control characters are dropped, the text is a third party's.
+context_org_rows() {
+  local files
+  mapfile -t files < <(cd "$1" && find knowledge adr -maxdepth 1 -type f -name '*.md' 2>/dev/null | LC_ALL=C sort)
+  [ "${#files[@]}" -gt 0 ] || return 0
+  (cd "$1" && context_fm_rows "org:" "${files[@]}") | tr -d '\001-\010\013-\037'
 }
 
 # The key decision of a pull request body: the first line under its `Decision` or `Decisions` heading, a list marker
@@ -202,7 +218,10 @@ context_conventions() {
 # taken in that order until $limit bytes (the room the router and the ticket leave) is full.
 # The candidates of context_extras (extra, already ranked) come after the notes, in their order, and go first when the
 # size is short. Arguments: tp (the ticket's Paths, array), spec (its spec file), extra, now (epoch), cutoff (date a
-# note is stale before), limit (bytes), budget (tokens, for the omission line), rmhead (the heading of the repo map).
+# note is stale before), limit (bytes), budget (tokens, for the omission line), rmhead (the heading of the repo map),
+# repo (the repository's name) and skip (the invalid organization items). The files `org:...` are the organization's
+# (#459): a note or an ADR by the same rules, its `repos` globs matching the name of the repository, ranked after the
+# repository's own of the same class; an ADR of the organization is also a candidate when the spec's `adrs` cites its id.
 # shellcheck disable=SC2016 # a jq program, not shell
 CONTEXT_PICK=$PATHS_DEF'
   def unq: gsub("^[\"\u0027]|[\"\u0027]$"; "");
@@ -211,27 +230,33 @@ CONTEXT_PICK=$PATHS_DEF'
       | select(pclash($sa; $sb)) | ([$sa, $sb] | map(length) | max)] | if length == 0 then null else max end;
   def ago($v): try (($now - (($v + "T00:00:00Z") | fromdateiso8601)) / 86400 | floor) catch null;
   def clip: .[:200];
+  def rglob($n): gsub("(?<c>[.+^$(){}|\\[\\]\\\\])"; "\\" + .c) | gsub("\\*"; ".*") | gsub("\\?"; ".") | . as $re | $n | test("^" + $re + "$");
   [inputs | split("\t") | select(length >= 3) | {f: .[0], k: .[1], v: (.[2:] | join("\t"))}]
   | group_by(.f) | map({key: .[0].f, value: (map({key: .k, value: .v}) | from_entries)}) | from_entries as $files
   | ($files[$spec] // {}) as $sp
   | (if ($tp | length) > 0 then $tp else ($sp.paths // "[]" | arr) end) as $tpaths
   | (($sp.adrs // "[]") | arr | map(tonumber? // empty)) as $linked
+  | (($sp.adrs // "[]") | arr | map(select(test("^org-[0-9]+$")))) as $linkedorg
   | if ($tpaths | length) == 0 then {omit: "", block: ""} else
     [$files | to_entries[] | .key as $f | .value as $v
-      | (if ($f | startswith("docs/adr/")) then "adr" elif ($f | startswith("docs/specs/")) then "spec" else "note" end) as $type
+      | ($f | startswith("org:")) as $org
+      | select(($org | not) or (($skip | index($f) | not) and (($v.repos // "[]" | arr) as $r | ($r | length) == 0 or any($r[]; rglob($repo)))))
+      | (if ($f | test("^(docs/|org:)adr/")) then "adr" elif ($f | startswith("docs/specs/")) then "spec" else "note" end) as $type
       | select($f != $spec)
       | plen($tpaths; ($v.paths // "[]" | arr)) as $pl
       | ($v.verified // "" | unq) as $ver
       | (($f | capture("^docs/adr/(?<n>[0-9]+)-")? | .n | tonumber) // null) as $num
+      | (($f | capture("^org:adr/(?<n>org-[0-9]+)-")? | .n) // null) as $oid
       | select(if $type == "note" then $pl != null and ago($ver) != null
-          else ($v.status // "" | unq) == "accepted" and ($pl != null or ($num != null and any($linked[]; . == $num))) end)
+          else ($v.status // "" | unq) == "accepted" and ($pl != null or ($num != null and any($linked[]; . == $num))
+            or ($oid != null and any($linkedorg[]; . == $oid))) end)
       | ($v.kind // "" | unq) as $kind
       | (if $type == "note" and $kind == "convention" then "convention" else $type end) as $type
-      | {file: $f, cls: (if $type == "convention" then -1 elif $type == "note" then 1 else 0 end), type: $type, plen: ($pl // 0), pit: ($kind == "pitfall"), verified: $ver,
+      | {file: $f, org: $org, cls: (if $type == "convention" then -1 elif $type == "note" then 1 else 0 end), type: $type, plen: ($pl // 0), pit: ($kind == "pitfall"), verified: $ver,
          line: (if $type == "note" or $type == "convention" then
              "- \($f) [\($kind)] verified \($ver) (\(ago($ver) | if . == 1 then "1 day ago" else "\(.) days ago" end))\(if $ver < $cutoff then ", stale" else "" end)\(if ($v.heading // "") != "" then ": \($v.heading)" else "" end)"
            else "- \($f) (accepted)\(if ($v.title // "") != "" then ": \($v.title | unq)" else "" end)" end | clip)}]
-    | (($extra | map(select(.cls < 0))) + sort_by([.cls, -.plen, (if .pit then 0 else 1 end), (.verified | explode | map(-.)), .file])
+    | (($extra | map(select(.cls < 0))) + sort_by([.cls, (if .org then 1 else 0 end), -.plen, (if .pit then 0 else 1 end), (.verified | explode | map(-.)), .file])
         + ($extra | map(select(.cls >= 0)))) as $c
     | def heads: [{t: "convention", h: "Project conventions (they win over senior-mode defaults, never over security, review or tests):"},
         {t: "adr", h: "ADRs that govern these Paths (accepted):"}, {t: "spec", h: "Specs that govern these Paths (accepted):"},
@@ -261,17 +286,17 @@ context_checkpoint() {
 # `senior-mode context`: the briefing, on the output.
 context() {
   local root branch issue json spec status criteria head ticket="" tpaths="[]" budget months cutoff fixed res block omit resumed=""
-  local rc rows epic epic_text extras="[]" offline=0 rmtokens rmrows
+  local rc rows epic epic_text extras="[]" offline=0 rmtokens rmrows orgdir orgsrc orgproblems orgskip="[]" orgline="" reponame slug
   head=$(context_router)
   root=$(git rev-parse --show-toplevel 2>/dev/null) || { printf '%s\n' "$head"; return 0; }
   if [ ! -f "$root/.claude/senior-mode.json" ]; then
     printf '%s\n' "$head" "This repository is not set up for senior-mode; /senior-mode:setup adopts it."
     return 0
   fi
-  head=$(printf '%s\n' "$head"; overrides_context || true; vision_brief "$root" || true)
   branch=$(git symbolic-ref --short -q HEAD) || branch=""
   issue=""
   [ -z "$branch" ] || issue=$(workflow_branch_issue "$branch") || issue=""
+  head=$(printf '%s\n' "$head"; overrides_context || true; vision_brief "$root" "$issue" || true)
   spec="" epic="" rc=0
   if [ -n "$issue" ]; then
     json=$(context_load "$root" "$issue") || rc=$?
@@ -324,14 +349,25 @@ context() {
     fi
     [ "$tpaths" = "[]" ] ||
       extras=$(jq -c --argjson c "$(context_conventions "$root")" '$c + .' <<<"$extras" 2>/dev/null) || extras="[]"
+    # The notes and ADRs of the organization layer (#459): below the repository's own, skipped with one line when invalid.
+    if [ "$tpaths" != "[]" ] && IFS=$'\t' read -r orgdir orgsrc < <(org_files); then
+      rows+=$'\n'"$(context_org_rows "$orgdir")"
+      orgproblems=$(org_files_problems "$orgdir" | grep -v '^vision.md: ' || true)
+      if [ -n "$orgproblems" ]; then
+        orgskip=$(jq -Rnc '[inputs | split(": ")[0] | "org:" + .] | unique' <<<"$orgproblems")
+        orgline=$(awk -F': ' '!seen[$1]++ { print "Organization item skipped (invalid): " $0 }' <<<"$orgproblems" | cut -c1-200)
+      fi
+    fi
+    slug=$(repo_slug 2>/dev/null) && reponame=${slug#*/} || reponame=$(basename "$root")
     budget=$(config_get context.budget 2>/dev/null) || budget=""
     [[ $budget =~ ^[1-9][0-9]*$ ]] || budget=2000
     months=$(config_get knowledge.staleMonths 2>/dev/null) || months=""
     [[ $months =~ ^[1-9][0-9]*$ ]] || months=6
     cutoff=$(date -u -d "$months months ago" +%F)
-    fixed=$(printf '%s\n\n%s\n\n%s\n' "$head" "$resumed" "$ticket" | LC_ALL=C wc -c)
+    fixed=$(printf '%s\n\n%s\n\n%s\n%s\n' "$head" "$resumed" "$ticket" "$orgline" | LC_ALL=C wc -c)
     res=$(jq -Rnc --argjson tp "$tpaths" --arg spec "$spec" --argjson extra "$extras" --argjson now "$(date -u +%s)" --arg cutoff "$cutoff" \
-      --argjson limit "$((budget * 4 - fixed))" --argjson budget "$budget" --arg rmhead "$REPOMAP_HEAD" "$CONTEXT_PICK" <<<"$rows" 2>/dev/null) || res=""
+      --argjson limit "$((budget * 4 - fixed))" --argjson budget "$budget" --arg rmhead "$REPOMAP_HEAD" \
+      --arg repo "$reponame" --argjson skip "$orgskip" "$CONTEXT_PICK" <<<"$rows" 2>/dev/null) || res=""
     if [ -n "$res" ]; then
       block=$(jq -r .block <<<"$res")
       omit=$(jq -r .omit <<<"$res")
@@ -342,4 +378,5 @@ context() {
   [ -z "$resumed" ] || printf '\n%s\n' "$resumed"
   [ -z "$ticket" ] || printf '\n%s\n' "$ticket"
   [ -z "$omit" ] || printf '%s\n' "$omit"
+  [ -z "$orgline" ] || printf '%s\n' "$orgline"
 }

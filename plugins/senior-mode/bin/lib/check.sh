@@ -206,37 +206,55 @@ md_section() {
 
 # The check of docs/vision.md (#342, spec 325 §6.3): `## Goals` with entries G1, G2... (a list item that starts
 # with the id, bold or not, each id once), `## Non-goals`, at most `vision.maxLines` lines. With no file there is
-# nothing to check. Prints every problem, one per line, and fails when there is one.
+# nothing to check. Prints every problem, one per line, and fails when there is one. $1 and $2 check another vision
+# file under another name (the organization's, #459).
 vision_check() {
-  local root file max lines ids dup problems=""
-  root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
-  file=$root/docs/vision.md
-  [ -f "$file" ] || { echo "skipped: no docs/vision.md"; return 0; }
+  local root file max lines ids dup problems="" label=docs/vision.md
+  if [ $# -gt 0 ]; then
+    file=$1 label=${2:-$1}
+  else
+    root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
+    file=$root/docs/vision.md
+  fi
+  [ -f "$file" ] || { echo "skipped: no $label"; return 0; }
   max=$(config_get vision.maxLines)
   [[ $max =~ ^[1-9][0-9]*$ ]] || die "vision.maxLines must be a positive whole number, not $max"
   lines=$(wc -l <"$file")
-  [ "$lines" -le "$max" ] || problems+="docs/vision.md has $lines lines, more than vision.maxLines ($max)"$'\n'
+  [ "$lines" -le "$max" ] || problems+="$label has $lines lines, more than vision.maxLines ($max)"$'\n'
   if ! grep -qE '^## Goals[[:space:]]*$' "$file"; then
-    problems+="docs/vision.md has no '## Goals' section"$'\n'
+    problems+="$label has no '## Goals' section"$'\n'
   else
     ids=$(md_section "$file" Goals | sed -nE 's/^[-*][[:space:]]+\**(G[0-9]+)([^0-9].*)?$/\1/p')
-    [ -n "$ids" ] || problems+="docs/vision.md: '## Goals' has no entry G1, G2... (a list item that starts with its id, such as '- G1: ...')"$'\n'
+    [ -n "$ids" ] || problems+="$label: '## Goals' has no entry G1, G2... (a list item that starts with its id, such as '- G1: ...')"$'\n'
     dup=$(sort <<<"$ids" | uniq -d | head -n 1)
-    [ -z "$dup" ] || problems+="docs/vision.md: goal $dup is listed twice"$'\n'
+    [ -z "$dup" ] || problems+="$label: goal $dup is listed twice"$'\n'
   fi
-  grep -qE '^## Non-goals[[:space:]]*$' "$file" || problems+="docs/vision.md has no '## Non-goals' section"$'\n'
+  grep -qE '^## Non-goals[[:space:]]*$' "$file" || problems+="$label has no '## Non-goals' section"$'\n'
   [ -z "$problems" ] || { printf '%s' "$problems"; return 1; }
 }
 
 # What the briefing says of docs/vision.md (#342): its goal entries and its non-goals, each line cut at 200
-# characters and at most 20 of each. Nothing when the file is not there.
+# characters and at most 20 of each. Nothing when the file is not there, or the organization's vision (#459) when the
+# repository has none: a valid one, named by its source; an invalid one is skipped with one line.
 vision_brief() {
-  local file=$1/docs/vision.md goals nongoals
-  [ -f "$file" ] || return 0
+  local file=$1/docs/vision.md goals nongoals title="Vision (docs/vision.md), owned by a human:" dir src problem
+  if [ ! -f "$file" ]; then
+    # The organization's vision is read with a ticket (the default branch makes no call to GitHub: $2 is the ticket's number).
+    [ "${2-x}" != "" ] || return 0
+    IFS=$'\t' read -r dir src < <(org_files) || return 0
+    [ -f "$dir/vision.md" ] || return 0
+    file=$dir/vision.md
+    if problem=$(vision_check "$file" vision.md 2>&1); then
+      title="Vision ($src), owned by a human; a milestone's \`Goal: org:G<n>\` names one of these goals:"
+    else
+      printf '\nOrganization vision skipped (invalid): %s\n' "$(head -n 1 <<<"$problem")"
+      return 0
+    fi
+  fi
   goals=$(md_section "$file" Goals | grep -E '^[-*][[:space:]]+\**G[0-9]+' | cut -c1-200 | head -n 20) || true
   nongoals=$(md_section "$file" Non-goals | grep -vE '^[[:space:]]*$' | cut -c1-200 | head -n 20) || true
   echo
-  echo "Vision (docs/vision.md), owned by a human:"
+  echo "$title"
   [ -z "$goals" ] || printf 'Goals:\n%s\n' "$goals"
   [ -z "$nongoals" ] || printf 'Non-goals (an idea that contradicts one is quoted and asked, never framed):\n%s\n' "$nongoals"
 }
@@ -248,26 +266,35 @@ vision_brief() {
 # every problem, one per line with the file and the key, and fails when there is one. Freshness (#345, spec 325 §5): a
 # glob that matches no file of the tree and a `verified` older than `knowledge.staleMonths` (default 6) are
 # `warning:` lines that never fail; a file the branch deletes or renames that a note's `paths` match, while the note
-# is not in the diff, is a problem.
+# is not in the diff, is a problem. $1 and $2 check the notes of the organization layer (#459, spec 329 §6.2) in the
+# directory $1, named `$2/<file>`: the same keys, and `repos` (a list of repository name globs) when there is one; their
+# `paths` are those of other repositories, so the freshness against this tree does not apply.
 knowledge_check() {
   local root dir max f name file fm body n today key raw val problems="" warns="" slug_re='^[a-z0-9]+(-[a-z0-9]+)*\.md$'
-  local months cutoff tree base mb deleted="" touched="" globs vdate g gone d
-  root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
-  dir=$root/docs/knowledge
-  [ -d "$dir" ] || { echo "skipped: no docs/knowledge"; return 0; }
+  local months cutoff tree base mb deleted="" touched="" globs vdate g gone d prefix=docs/knowledge org=""
+  if [ $# -gt 0 ]; then
+    dir=$1 prefix=$2 org=1
+    [ -d "$dir" ] || return 0
+  else
+    root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
+    dir=$root/docs/knowledge
+    [ -d "$dir" ] || { echo "skipped: no docs/knowledge"; return 0; }
+  fi
   max=$(config_get knowledge.maxLines)
   [[ $max =~ ^[1-9][0-9]*$ ]] || die "knowledge.maxLines must be a positive whole number, not $max"
   months=$(config_get knowledge.staleMonths)
   [[ $months =~ ^[1-9][0-9]*$ ]] || die "knowledge.staleMonths must be a positive whole number, not $months"
   today=$(date -u +%Y-%m-%d)
   cutoff=$(date -u -d "$months months ago" +%Y-%m-%d)
-  tree=$(git -C "$root" ls-files -co --exclude-standard)
-  if base=$(default_branch) && mb=$(git -C "$root" merge-base "$base" HEAD 2>/dev/null); then
-    deleted=$(git -C "$root" -c core.quotePath=false diff --name-only --no-renames --diff-filter=D "$mb")
-    touched=$(changed_files "$root" deleted) || touched=""
+  if [ -z "$org" ]; then
+    tree=$(git -C "$root" ls-files -co --exclude-standard)
+    if base=$(default_branch) && mb=$(git -C "$root" merge-base "$base" HEAD 2>/dev/null); then
+      deleted=$(git -C "$root" -c core.quotePath=false diff --name-only --no-renames --diff-filter=D "$mb")
+      touched=$(changed_files "$root" deleted) || touched=""
+    fi
   fi
   while IFS= read -r f; do
-    name=docs/knowledge/$f
+    name=$prefix/$f
     file=$dir/$f
     globs="" vdate=""
     [[ $f =~ $slug_re ]] || problems+="$name: file name is not a kebab-case slug (lowercase words joined by dashes)"$'\n'
@@ -315,7 +342,12 @@ knowledge_check() {
     if [ -n "$vdate" ] && [[ $vdate < $cutoff ]]; then
       warns+="warning: $name: verified $vdate, more than $months months ago (knowledge.staleMonths): re-read it against its paths"$'\n'
     fi
-    [ -n "$globs" ] || continue
+    if [ -n "$org" ] && grep -q '^repos:' <<<"$fm"; then
+      raw=$(sed -n 's/^repos:[[:space:]]*//p' <<<"$fm" | head -n 1 | tr -d '\r')
+      jq -e 'type == "array" and all(.[]; type == "string")' <<<"$raw" >/dev/null 2>&1 ||
+        problems+="$name: repos must be a list of repository name globs, like [\"web-*\"], not $raw"$'\n'
+    fi
+    [ -n "$globs" ] && [ -z "$org" ] || continue
     while IFS= read -r g; do
       [ -n "$(protected_match "$(jq -nc --arg g "$g" '[$g]')" <<<"$tree")" ] ||
         warns+="warning: $name: paths glob $g matches no file"$'\n'
@@ -330,6 +362,107 @@ knowledge_check() {
   done < <(find "$dir" -maxdepth 1 -type f -name '*.md' -printf '%f\n' | LC_ALL=C sort)
   printf '%s' "$warns"
   [ -z "$problems" ] || { printf '%s' "$problems"; return 1; }
+}
+
+# The check of the ADRs of the organization layer (#459, spec 329 §6.2) in the directory $1, named `$2/<file>`: a file name
+# `org-<NNNN>-<slug>.md`, a front matter with `id` (`org-<NNNN>`, the file's), `title` and `status` (proposed, accepted
+# or superseded), and `paths` and `repos` as lists of globs when there are some. Prints every problem, one per line.
+org_adr_check() {
+  local dir=$1 prefix=$2 f name fm id num key raw problems="" re='^org-([0-9]+)-[a-z0-9]+(-[a-z0-9]+)*\.md$'
+  [ -d "$dir" ] || return 0
+  while IFS= read -r f; do
+    name=$prefix/$f
+    num=""
+    if [[ $f =~ $re ]]; then num=${BASH_REMATCH[1]}; else problems+="$name: file name must be org-<NNNN>-<slug>.md"$'\n'; fi
+    fm=$(awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } NR > 1 { print }' "$dir/$f")
+    id=$(sed -n 's/^id:[[:space:]]*//p' <<<"$fm" | head -n 1 | tr -d "\"' \r")
+    if [ -z "$id" ]; then
+      problems+="$name: missing key id"$'\n'
+    elif [ -n "$num" ] && [ "$id" != "org-$num" ]; then
+      problems+="$name: id must be org-$num like its file name, not $id"$'\n'
+    fi
+    grep -qE '^title:[[:space:]]*[^[:space:]]' <<<"$fm" || problems+="$name: missing key title"$'\n'
+    raw=$(sed -n 's/^status:[[:space:]]*//p' <<<"$fm" | head -n 1 | tr -d "\"' \r")
+    [[ $raw =~ ^(proposed|accepted|superseded)$ ]] || problems+="$name: status must be proposed, accepted or superseded, not ${raw:-missing}"$'\n'
+    for key in paths repos; do
+      grep -q "^$key:" <<<"$fm" || continue
+      raw=$(sed -n "s/^$key:[[:space:]]*//p" <<<"$fm" | head -n 1 | tr -d '\r')
+      jq -e 'type == "array" and all(.[]; type == "string")' <<<"$raw" >/dev/null 2>&1 ||
+        problems+="$name: $key must be a list of globs, like [\"src/**\"], not $raw"$'\n'
+    done
+  done < <(find "$dir" -maxdepth 1 -type f -name '*.md' -printf '%f\n' | LC_ALL=C sort)
+  [ -z "$problems" ] || { printf '%s' "$problems"; return 1; }
+}
+
+# The problems of the files of the organization layer in the directory $1 (org_files), one `<file>: <problem>` per line,
+# the file relative to the layer: its notes, its ADRs and its vision. Nothing when all are valid.
+org_files_problems() {
+  { (knowledge_check "$1/knowledge" knowledge || true) | grep -v '^warning: ' || true
+    (org_adr_check "$1/adr" adr || true)
+    if [ -f "$1/vision.md" ]; then (vision_check "$1/vision.md" vision.md || true); fi; } 2>/dev/null
+}
+
+# The organization decisions that the specs and ADRs of this repository cite (`adrs: ["org-0003"]`), as `<file><TAB><id>`.
+org_refs_cited() { # root
+  local f
+  for f in "$1"/docs/specs/*.md "$1"/docs/adr/*.md; do
+    [ -f "$f" ] || continue
+    awk 'NR == 1 && $0 != "---" { exit } NR > 1 && $0 == "---" { exit } /^adrs:/' "$f" | grep -oE 'org-[0-9]+' |
+      sed "s#^#${f#"$1/"}\t#" || true
+  done
+}
+
+# The check of the `org-` ids that the specs and ADRs cite (#459): each must be an ADR of the cached organization layer. An
+# unknown id fails only when a layer was read; with none it is a `warning:`, the id cannot be told.
+org_refs_check() {
+  local root cited f id dir="" src="" problems="" warns=""
+  root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
+  cited=$(org_refs_cited "$root")
+  [ -n "$cited" ] || { echo "skipped: no spec or ADR cites an organization decision"; return 0; }
+  IFS=$'\t' read -r dir src < <(org_files) || dir=""
+  while IFS=$'\t' read -r f id; do
+    if [ -z "$dir" ]; then
+      warns+="warning: $f cites $id: no organization layer was read, so it is not resolved"$'\n'
+    elif ! compgen -G "$dir/adr/$id-*.md" >/dev/null; then
+      problems+="$f cites $id, which is not an ADR of the organization layer ($src)"$'\n'
+    fi
+  done <<<"$cited"
+  printf '%s' "$warns"
+  [ -z "$problems" ] || { printf '%s' "$problems"; return 1; }
+}
+
+# The check in the repository that holds the organization layer, `<owner>/<org.repo>` (#459): the whole `org.path` directory
+# with the validators of the repositories: notes, ADRs, vision, and config.json against the schema; the keys of
+# ORG_EXEC_KEYS that config.json sets are reported, a repository applies them only when it lists them in org.allowExec.
+org_layer_check() {
+  local root path dir out rc=0 f key
+  root=$(git rev-parse --show-toplevel) || die "not inside a git repository"
+  path=$(config_get org.path 2>/dev/null) || path=senior-mode
+  dir=$root/$path
+  [ -d "$dir" ] || { echo "skipped: no $path directory"; return 0; }
+  out=$(knowledge_check "$dir/knowledge" "$path/knowledge") || rc=1
+  [ -z "$out" ] || printf '%s\n' "$out"
+  out=$(org_adr_check "$dir/adr" "$path/adr") || rc=1
+  [ -z "$out" ] || printf '%s\n' "$out"
+  if [ -f "$dir/vision.md" ]; then
+    out=$(vision_check "$dir/vision.md" "$path/vision.md") || rc=1
+    [ -z "$out" ] || printf '%s\n' "$out"
+  fi
+  f=$dir/config.json
+  if [ -f "$f" ]; then
+    if ! jq -e 'type == "object"' "$f" >/dev/null 2>&1; then
+      echo "$path/config.json is not a JSON object"
+      rc=1
+    else
+      out=$(config_findings "$f" | jq -r --arg p "$path/config.json" 'if .level == "error" then "\($p): \(.path): \(.message)" else "warning: \($p): \(.path): \(.message)" end')
+      [ -z "$out" ] || printf '%s\n' "$out"
+      ! config_findings "$f" | jq -e 'select(.level == "error")' >/dev/null 2>&1 || rc=1
+      while IFS= read -r key; do
+        [ -z "$key" ] || echo "warning: $path/config.json sets $key: a repository applies it only when it lists it in org.allowExec"
+      done < <(jq -r --argjson k "${ORG_EXEC_KEYS:-[]}" '. as $c | $k[] | select(. as $key | try ($c | getpath($key | split(".")) != null) catch false)' "$f")
+    fi
+  fi
+  return "$rc"
 }
 
 # The path $1 without its `.` and `..` segments; a `..` past the root is dropped.
@@ -1424,7 +1557,7 @@ check() {
   local file root count i name cmd output passed=0 failed="" state description names cmds started took scope="" log rundir runtmp ci_only=false jobs="[]" job
   local flaky="" fl waiting="" ci_failed="" st url free pre_push=false changed=false update=false a label vext vcmd preset nbuiltin vc
   local changed_list="" changed_scope="" sel all=false pk="" pkdesc="" pdir pcmd found idx argc=$# tier_only="" tier run2=true run3=false tier_errors urc=0 no_cache=false ckey inp cdir publish_sha="" since
-  local green="" narrow="" allpaths outside warned=false cbranch ms spent=0 slow="" slow_ms=0 budget
+  local green="" narrow="" allpaths outside warned=false cbranch ms spent=0 slow="" slow_ms=0 budget slug
   local -a bases=()
   local -A variant=()
   while [ $# -gt 0 ]; do
@@ -1526,6 +1659,18 @@ check() {
   if [ -d "$root/docs/knowledge" ]; then
     names+=("knowledge")
     cmds+=("$(printf '%q' "$SELF") knowledge-check")
+  fi
+  # The organization decisions that the specs cite are resolved from the cached layer (#459), and the repository that holds
+  # the layer is validated whole.
+  if [ -n "$(org_refs_cited "$root")" ]; then
+    names+=("org references")
+    cmds+=("$(printf '%q' "$SELF") org-refs-check")
+  fi
+  slug=$(repo_slug 2>/dev/null) || slug=""
+  if [ -n "$slug" ] && [ "${slug#*/}" = "$(config_get org.repo 2>/dev/null || echo .github)" ] &&
+    [ -d "$root/$(config_get org.path 2>/dev/null || echo senior-mode)" ]; then
+    names+=("organization layer")
+    cmds+=("$(printf '%q' "$SELF") org-layer-check")
   fi
   # The journeys of the accepted specs, before the e2e check (#795).
   if [ "$(journeys_specs "$root" | jq 'length')" -gt 0 ]; then

@@ -276,6 +276,19 @@ change must not run code on every machine that serves the others.
   only an accepted ADR of the repository, named in the repository's own `process.lifts`, lifts a gate, and `status` flags it.
   The trust gate is not a key.
 
+The same directory carries what is true of the whole organization: `knowledge/<slug>.md` (a knowledge note, with an
+optional `repos` list of globs of repository names), `adr/org-<NNNN>-<slug>.md` (an ADR, optional `paths` and `repos`) and
+`vision.md`. They are fetched when something asks for them (the briefing, `check`, `status`), by commit, into
+`<sha>/<key>.files/` next to `config.json`. The briefing takes the accepted ones whose `paths` overlap the ticket's and
+whose `repos` match the repository's name, **after** the repository's own of the same class and within `context.budget`;
+a superseded ADR is not listed, and an invalid item is skipped with one line (`status` lists it). The vision of the
+repository is `docs/vision.md` when it exists, else the organization's (in the briefing of a ticket branch: the default branch calls no GitHub); a milestone's `Goal: org:G<n>` always names a goal of
+the organization's. A spec or an ADR cites an organization ADR as `adrs: ["org-0003"]`: `check` resolves it from the
+cached layer (an unknown id fails only when a layer was read, else it warns). In the `<owner>/<org.repo>` repository,
+`check` validates the whole `org.path` directory (notes, ADRs, vision, `config.json` against the schema) and reports the
+command keys that repositories must opt into with `org.allowExec`. A repository's own `check` never fails because of an
+organization item.
+
 The safety lists (`protected`, `secrets`, `envGuard.forbidden`) are the **union** of the layers: a layer adds to
 them, none removes (an empty list in the repository leaves the organization's entries). `senior-mode config explain <key>` prints the value, the layer that won, and every layer's
 value with the ones it shadows:

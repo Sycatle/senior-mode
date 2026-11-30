@@ -37,6 +37,7 @@ DEFAULTS='{
   "context": { "budget": 2000 },
   "retro": { "repeat": 3, "routing": { "minSessions": 10, "rateMargin": 0.1, "costMargin": 0.2 } },
   "models": [],
+  "roles": {},
   "bestOf": { "n": 1 },
   "architecture": { "rules": [] },
   "ratchet": { "patchCoverage": 80 },

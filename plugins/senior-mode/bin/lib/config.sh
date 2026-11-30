@@ -337,9 +337,10 @@ config_resolve() { # [--validate]
     | select(.rule as $r | $lifted | any(.rule == $r) | not)
     | {level: "warning", layer: "repository", path: "process.lifts", message: "the lift of \(.rule) lifts nothing: the profile keeps the gate"}]' <<<"$findings")
   merged=$(jq -c --arg n "$name" --argjson g "$gates" '.process = ((.process // {}) + {profile: $n, gates: $g})' <<<"$merged")
-  # The routing table: ties between rows of one layer and the floors of the reviewers (models.sh).
+  # The routing table: ties between rows of one layer and the floors of the reviewers (models.sh); the roles (roles.sh).
   if [ "$validate" = true ]; then
     findings=$(jq -sc --argjson f "$findings" '$f + .' <<<"$(models_findings "$layers" "$merged")")
+    findings=$(jq -sc --argjson f "$findings" '$f + .' <<<"$(roles_findings "$layers")")
   fi
   jq -nc --argjson layers "$layers" --argjson merged "$merged" --argjson findings "$findings" --argjson lifted "$lifted" \
     --argjson prof "$prof" '{layers: $layers, merged: $merged, findings: $findings, lifted: $lifted,

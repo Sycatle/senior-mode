@@ -84,6 +84,7 @@ An example written by setup for a JavaScript Next.js project using pnpm:
 | `retro.routing.rateMargin` | `0.1` | Gain in first-pass review rate (pull requests approved with no changes requested), a fraction above 0 and up to 1, that makes `retro` propose a stronger model: 0.1 is ten points |
 | `retro.routing.costMargin` | `0.2` | Saving in mean cost per session (API-equivalent dollars), a fraction above 0 and up to 1, that makes `retro` propose a cheaper model that has no lower first-pass rate: 0.2 is 20% |
 | `models` | `[]` | Routing rows of the [model routing table](#model-routing-table): `{role, size, type, model, effort, provider, tier, escalate, fallback, budget}` (`model` required). [`retro`](commands.md#retro) proposes edits of it as a pull request on `retro/routing` that a person merges, and never routes the reviewer onto the implementer's model or below its tier (#304). The launch of sessions does not read the rows yet (#762) |
+| `roles` | `{}` | Custom [roles](#custom-roles), by name: `{agent, kind, blocking, checklist, model, effort, when, always, position, budget}` (`agent` and `kind` required). `config validate` checks the name, the trigger, the agent file on the base branch and a reviewer's tools; `role_select` picks the roles of a ticket and a diff. The launch of role sessions is not there yet |
 | `bestOf.n` | `1` | Candidates [`serve`](autonomy.md#best-of-n) tries for a ticket whose pull request still has changes requested after its 2 fix rounds, that pull request being the first (1 to 3; `1`, the default, turns it off) |
 | `commands.coverage` | the preset's | Command that runs the tests and writes the report of `ratchet.coverage.report`: lcov from the runner (vitest, jest, c8) for node, `coverage xml` for python, `go test -coverprofile` converted to Cobertura with `gocover-cobertura` for go, `cargo llvm-cov --lcov` for rust. It is not a check, and a coverage command the project already has is kept |
 | `ratchet.lint.command` | the preset's | Lint command whose output the [ratchet](#ratchet-for-legacy-code) reads, in a machine format: ESLint (`--format json`), ruff (`--output-format json`), golangci-lint (`--out-format json`), clippy (`--message-format json`), or a list of `{ "file", "rule", "line" }`; the presets of node, python, go and rust have one, the generic preset none |
@@ -422,6 +423,37 @@ blocking reviewer role differs from the implementer's and has a tier at least as
 name inside a full model id counts). A model of another family needs `tier` in its row, for the implementer's and the
 reviewers' rows. `escalate`, `fallback`, `budget` and `provider` are accepted by the schema; the launch of sessions reads the
 rows, their escalation, fallback and budget, in a later release (#762).
+
+### Custom roles
+
+`roles` adds a reviewer or a step to the pipeline, each named `[a-z0-9-]+` and never as a built-in agent (`architect`,
+`implementer`, `ops`, `researcher`, `reviewer`, `scout`, `security`, `test-author`):
+
+```json
+"roles": {
+  "designer": {
+    "agent": ".claude/senior-mode/roles/designer.md", "kind": "reviewer", "blocking": true,
+    "checklist": "docs/review/design.md", "model": "opus", "effort": "medium",
+    "when": { "paths": ["src/ui/**", "**/*.css"], "labels": ["ui"], "sizes": ["M", "L"], "types": ["feature"] },
+    "budget": { "sessions": 2, "minutes": 30 }
+  },
+  "legal": { "agent": ".claude/senior-mode/roles/legal.md", "kind": "step", "position": "after-implement",
+             "when": { "labels": ["privacy"] }, "blocking": false }
+}
+```
+
+`kind` is `reviewer` (reads the pull request) or `step` (a session before or after the ticket's, `position`
+`before-implement` or `after-implement`, the default). `agent` is a Claude Code agent file of the repository, read from the base
+branch: its front matter needs `name`, `description` and `tools`. A reviewer's `tools` can only narrow the built-in reviewer's
+read-only set (`Read, Grep, Glob, Bash`): `Edit`, `Write` or any other tool is an error of `config validate`, which names the role
+and the file. A role needs `when` with at least one dimension, or `always: true`.
+
+`when` has the dimensions `paths`, `labels`, `sizes` (`S`, `M`, `L`) and `types`. The dimensions are ANDed, the values of one are
+ORed, and an absent dimension matches anything. `paths` are globs as [`protected`](autonomy.md#protected-zones) reads them, matched
+against the files of the diff, or, for a step before the work, against the ticket's Paths. The selection (`role_select`) is a pure
+function of the ticket, the diff and the configuration, in the order of `roles`. The pull request body gets a `## Roles` block that
+lists each selected role with the dimensions that matched (`paths, labels, sizes`). The sessions of the roles are launched by a
+later release (#405).
 
 ### Diagnosing the configuration
 

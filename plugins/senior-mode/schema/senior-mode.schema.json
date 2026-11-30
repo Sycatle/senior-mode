@@ -401,6 +401,45 @@
         }
       }
     },
+    "roles": {
+      "type": "object",
+      "description": "Custom roles, by name (`[a-z0-9-]+`, never a built-in agent): a reviewer that reads the pull request or a step in the ticket's pipeline, selected by `when` or `always` (spec 330 §4). `config validate` also reads the agent file and the name, the trigger and a reviewer's tools.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agent", "kind"],
+        "properties": {
+          "agent": { "type": "string", "minLength": 1, "description": "A Claude Code agent file of the repository (front matter `name`, `description`, `tools`), read from the base branch." },
+          "kind": { "type": "string", "enum": ["reviewer", "step"], "description": "`reviewer` reads the pull request and reports a verdict; `step` is a session in the ticket's pipeline." },
+          "blocking": { "type": "boolean", "description": "Whether a failed or missing verdict holds the pull request (default true for a reviewer, false for a step)." },
+          "checklist": { "type": "string", "minLength": 1, "description": "A Markdown file the session reads." },
+          "model": { "type": "string", "minLength": 1 },
+          "effort": { "type": "string", "minLength": 1 },
+          "position": { "type": "string", "enum": ["before-implement", "after-implement"], "description": "Where a step runs (default after-implement)." },
+          "always": { "type": "boolean", "description": "Select the role for every ticket, in place of `when`." },
+          "when": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "The trigger: dimensions are ANDed, the values of one are ORed, an absent dimension matches anything.",
+            "properties": {
+              "paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Globs, as `protected` reads them: matched against the diff, or against the ticket's Paths for a step before the work." },
+              "labels": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "sizes": { "type": "array", "items": { "type": "string", "enum": ["S", "M", "L"] } },
+              "types": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            }
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "Limits of the role on a ticket (spec 330 §4.3).",
+            "properties": {
+              "sessions": { "type": "integer", "minimum": 1 },
+              "minutes": { "type": "integer", "minimum": 1 }
+            }
+          }
+        }
+      }
+    },
     "architecture": {
       "type": "object",
       "additionalProperties": false,

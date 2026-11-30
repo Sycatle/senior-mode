@@ -17,6 +17,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `config.sh`: the schema walker, `config validate`, the layers, `config_get`, `config explain`, overrides and process
   profiles (schema in `plugins/senior-mode/schema/`, shipped profiles in `plugins/senior-mode/profiles/`).
 - `models.sh`: the routing table (`model_resolve`, `config explain models.<role>.<size>.<type>`, ties and floors of `config validate`).
+- `roles.sh`: custom roles (`roles` validation in `config validate`, `role_select`: the roles a ticket and a diff select, the `## Roles` block).
 - `doctor.sh`: `doctor` (installation checks, fixes, customization summary).
 - `state.sh`: `state_write` (tmp + `mv`), `state_update` (flock), `state_get`/`state_num`/`state_json` (tolerant readers).
   Every write under the serve dir goes through it (`.github/scripts/state-writes.sh` checks `run.sh` and `serve*.sh`).
@@ -37,8 +38,7 @@ resolves `lib/` from its own real path (`readlink -f`), so it works through a sy
 - `setup-knowledge.sh`: `setup repo --knowledge` (migration to the long-lived project layout: ADR paths, notes, vision draft, baseline, labels).
 - `survey.sh`: `survey` (measures as JSON) and the architecture survey of `setup repo --adopt` on a legacy project (drafts in `.claude/survey/`).
 - `debt.sh`: debt tickets (`setup repo --adopt --debt`, serve's `debt_poll`): baselines and dormant zones into ranked gardening tickets.
-- `setup-workflow.sh`: detection of the project's workflow for `setup repo` (`--dry-run`, `--adopt`).
-- `workflow.sh`: reading the detected `workflow` (branch pattern, base, merge flag, PR gaps) for start, run, serve, status, clean.
+- `setup-workflow.sh`: detection of the project's workflow for `setup repo`; `workflow.sh`: reading it (branch pattern, base, merge flag, PR gaps) for start, run, serve, status, clean.
 - `setup-answers.sh`: `setup detect` and `setup answers` (the three questions: detection, profile, config layers).
 - `setup-remove.sh`: `setup remove` (files through a pull request, ruleset, labels, workflows).
 - `org.sh`: the organization layer (`org_layer_read`: fetch, cache and conditional read of `<owner>/.github`), its file and `setup org` (the organization's template Project, its pull request on `<owner>/.github`, `--print-ruleset`).

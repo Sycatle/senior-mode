@@ -16,6 +16,7 @@ SERVE_CONFIG_INTS=(
   serve.backoffBase:SERVE_BACKOFF_BASE:1
   serve.backoffMax:SERVE_BACKOFF_MAX:1
   autonomy.minDiskMB:SERVE_MIN_DISK:0
+  autonomy.maxWorktrees:SERVE_MAX_WT:0
   autonomy.startupSeconds:SERVE_STARTUP:0
   serve.unknownMaxAttempts:SERVE_UNKNOWN_MAX:1
   serve.unknownBackoffMax:SERVE_UNKNOWN_CAP:1

@@ -33,7 +33,7 @@ serve_poll() {
   fi
   # The cheap probes at every poll, unless a hold or a pause is already on: a machine that went bad while nothing ran
   # (a full disk, gh signed out, a red main) holds the launches before a session fails on it.
-  if [ -z "$SERVE_HELD" ] && diag=$(serve_probe_cheap); then
+  if [ -z "$SERVE_HELD" ] && diag=$(serve_probe_cheap cached); then
     IFS='|' read -r cause why <<<"$diag"
     if [ "$cause" = disk ]; then
       serve_disk_clean
@@ -246,7 +246,7 @@ serve_loop() {
   local RUN_TOKEN RUN_SLUG RUN_BASE RUN_DIR RUN_ROOT RUN_STAMP="" RUN_CLAUDE RUN_MERGE RUN_ESCALATE RUN_MAXFAIL RUN_PROTECTION RUN_REQUIRED RUN_GLOBS RUN_ZONES_KNOWN RUN_TIMEOUT
   local RUN_FAILS=0 RUN_STOP="" RUN_ON_EXIT=serve_end RUN_ON_VANISH=serve_vanished RUN_FINISH=serve_finish RUN_PROMPT=serve_prompt RUN_PROMPT_BATCH=serve_prompt_batch RUN_LAUNCH_LOG RUN_RECONCILE=1
   local SERVE_DIR SERVE_COMMON SERVE_TERM=false SERVE_SWITCH=false SERVE_PARALLEL SERVE_PER_HOUR SERVE_TICKETS_PER_HOUR SERVE_MIN_MEM SERVE_COOLDOWN SERVE_GRACE
-  local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
+  local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_MAX_WT SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
   local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT="" SERVE_LEASE_BLOCK=""
   local -A SERVE_TIMEOUT=() SERVE_STUCK=()
   run_prepare serve
@@ -261,6 +261,7 @@ serve_loop() {
   SERVE_BACKOFF_BASE=$(serve_int serve.backoffBase 1)
   SERVE_BACKOFF_MAX=$(serve_int serve.backoffMax 1)
   SERVE_MIN_DISK=$(serve_int autonomy.minDiskMB 0)
+  SERVE_MAX_WT=$(serve_int autonomy.maxWorktrees 0)
   SERVE_STARTUP=$(serve_int autonomy.startupSeconds 0)
   SERVE_UNKNOWN_MAX=$(serve_int serve.unknownMaxAttempts 1)
   SERVE_UNKNOWN_CAP=$(serve_int serve.unknownBackoffMax 1)

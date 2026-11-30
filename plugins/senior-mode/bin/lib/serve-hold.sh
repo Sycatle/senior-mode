@@ -8,7 +8,7 @@ serve_hold_set() {
   local cause=$1 detail=$2 now kind=cheap next
   [ ! -s "$SERVE_DIR/held" ] || return 0
   now=$(serve_now)
-  case $cause in claude-auth | deps) kind=expensive ;; esac
+  case $cause in claude-auth | deps | worktrees) kind=expensive ;; esac
   next=$now
   [ "$kind" = cheap ] || next=$((now + 300))
   state_update serve_hold_write "$cause" "$detail" "$now" "$kind" "$next" || return 0
@@ -59,12 +59,13 @@ serve_disk_free() {
   df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print int($4 / 1024) }'
 }
 
-# Makes room: `senior-mode clean`, the session logs and outputs over 7 days, dangling worktree registrations.
+# Makes room: `senior-mode clean`, the session logs and outputs over 7 days, dangling worktree registrations, `git gc --auto`.
 serve_disk_clean() {
   echo "serve: low on disk; cleaning merged branches and worktrees, session logs over 7 days" >&2
   "$SELF" clean >/dev/null 2>&1 || true
   find "$SERVE_DIR" -maxdepth 1 -type f \( -name '*.log' -o -name '*-*.json' \) -mtime +7 -delete 2>/dev/null || true
   git worktree prune 2>/dev/null || true
+  git gc --auto --quiet 2>/dev/null || true
 }
 
 # Probe: room for the worktrees (the repository's file system) and for the temporary files.
@@ -78,6 +79,27 @@ serve_probe_disk() {
       return 1
     fi
   done
+}
+
+# Probe: the worktrees of the repository (the main one apart) are no more than autonomy.maxWorktrees, 4 per slot when 0 (#392). Over
+# the limit it cleans (`senior-mode clean`, `git worktree prune`) and counts again before it says so.
+serve_probe_worktrees() {
+  local limit=$SERVE_MAX_WT count
+  [ "$limit" -gt 0 ] || limit=$((4 * SERVE_PARALLEL))
+  count=$(serve_worktree_count)
+  if [ "$count" -gt "$limit" ]; then
+    echo "serve: $count worktrees, over autonomy.maxWorktrees $limit; cleaning merged branches and worktrees" >&2
+    "$SELF" clean >/dev/null 2>&1 || true
+    git worktree prune 2>/dev/null || true
+    count=$(serve_worktree_count)
+  fi
+  [ "$count" -le "$limit" ] || {
+    echo "$count worktrees, over autonomy.maxWorktrees $limit"
+    return 1
+  }
+}
+serve_worktree_count() {
+  git worktree list --porcelain 2>/dev/null | awk '/^worktree / { n++ } END { print (n > 0 ? n - 1 : 0) }'
 }
 
 # Probe: `senior-mode/ci` of the base head is not red (a missing or pending status is not).
@@ -137,17 +159,31 @@ serve_probe() {
       }
       ;;
     deps) serve_probe_deps ;;
+    worktrees) serve_probe_worktrees ;;
     main-red) serve_probe_main ;;
     *) serve_probe_disk && serve_probe gh-auth ;;
   esac
 }
 
+# The probe of the cause $1, unless it was green less than $2 seconds ago (#392): the time of the last green one is kept in
+# <serve dir>/probe-<cause>. A red one is never kept. With $2 at 0 it always probes.
+serve_probe_ttl() {
+  local f=$SERVE_DIR/probe-$1 now
+  now=$(serve_now)
+  [ "$2" -gt 0 ] && [ $((now - $(state_num "$f"))) -lt "$2" ] && return 0
+  serve_probe "$1" || return 1
+  [ "$2" -le 0 ] || state_put "$f" "$now" || true
+}
+
 # The cheap probes (disk, gh, main): prints `cause|diagnosis` of the first that is red and returns 0; returns 1 when all
-# are green. Run at each poll of a hold, and when a session ends with no verdict, before anyone is blamed.
+# are green. Run at each poll, and when a session ends with no verdict, before anyone is blamed. Given an argument (the poll), a
+# green `gh auth status` is kept for 5 minutes (#392).
 serve_probe_cheap() {
-  local c d
+  local c d ttl
   for c in disk gh-auth main-red; do
-    if ! d=$(serve_probe "$c"); then
+    ttl=0
+    [ "$c${1:-}" != gh-authcached ] || ttl=300
+    if ! d=$(serve_probe_ttl "$c" "$ttl"); then
       echo "$c|$d"
       return 0
     fi
@@ -224,6 +260,58 @@ serve_hold() {
     rm -f "$SERVE_DIR/transient-until"
   fi
   return 1
+}
+
+# Run by state_update: every timer of the serve dir moves by $1 seconds, so that each keeps the time it had left (the usage limit,
+# the backoffs, a ticket's retry, the pause, the hold, the hourly counts of launches and starts, the last ping and probes).
+serve_clock_shift() {
+  local d=$1 f n
+  for f in "$SERVE_DIR"/{limit-until,transient-until,launch-backoff-until,heartbeat-at,probe-*,*.retry}; do
+    [ -s "$f" ] || continue
+    n=$(state_num "$f")
+    state_put "$f" "$((n + d > 0 ? n + d : 0))" || true
+  done
+  for f in "$SERVE_DIR"/{launches,ticket-starts,*.launched}; do
+    [ -s "$f" ] || continue
+    awk -v d="$d" '{ t = $1 + d; $1 = sprintf("%d", t > 0 ? t : 0); print }' "$f" | state_write "$f" || true
+  done
+  if [ -s "$SERVE_DIR/paused" ]; then
+    awk -v d="$d" 'NR == 1 { t = $1 + d; $1 = sprintf("%d", t > 0 ? t : 0) } { print }' "$SERVE_DIR/paused" | state_write "$SERVE_DIR/paused" || true
+  fi
+  if [ -s "$SERVE_DIR/held" ]; then
+    jq -c --argjson d "$d" '.since = ([.since + $d, 0] | max) | .nextProbe = ([.nextProbe + $d, 0] | max)' "$SERVE_DIR/held" 2>/dev/null |
+      state_write "$SERVE_DIR/held" || true
+  fi
+}
+
+# Seconds since the machine booted (suspend included), the clock that no one sets; SENIOR_MODE_UPTIME stands in for it in the tests.
+# Nothing when it is not known, and under the test clock SENIOR_MODE_NOW, which it cannot be compared to.
+serve_uptime() {
+  [ -z "${SENIOR_MODE_UPTIME:-}" ] || {
+    echo "$SENIOR_MODE_UPTIME"
+    return 0
+  }
+  [ -z "${SENIOR_MODE_NOW:-}" ] || return 0
+  cut -d. -f1 /proc/uptime 2>/dev/null || true
+}
+
+# The step before the poll: the clock of the machine jumped when the time since the last poll differs from the time the machine
+# was up by more than an hour (a clock set by hand or by NTP; a suspend or a stopped serve is no jump, #392). One line says so, and
+# the timers move by the jump. The wall time and the uptime of the last poll are in <serve dir>/clock-at.
+serve_step_03_clock() {
+  local now up last_now="" last_up="" jump
+  now=$(serve_now)
+  up=$(serve_uptime)
+  [[ $up =~ ^[0-9]+$ ]] || return 0
+  [ ! -f "$SERVE_DIR/clock-at" ] || read -r last_now last_up <"$SERVE_DIR/clock-at" || true
+  if [[ ${last_now:-} =~ ^[0-9]+$ && ${last_up:-} =~ ^[0-9]+$ ]] && [ "$up" -ge "$last_up" ]; then
+    jump=$((now - last_now - (up - last_up)))
+    if [ "${jump#-}" -gt 3600 ]; then
+      echo "serve: the clock jumped by $jump seconds since the last poll; the timers move with it" >&2
+      state_update serve_clock_shift "$jump" || true
+    fi
+  fi
+  state_put "$SERVE_DIR/clock-at" "$now $up" || true
 }
 
 # After `autonomy.maxConsecutiveFailures` ticket failures in a row (only those: a transient or an environment end is

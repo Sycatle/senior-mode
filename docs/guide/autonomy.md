@@ -229,6 +229,14 @@ The next session's briefing (`senior-mode context`) starts with the decision lin
 A comment of someone else, an unknown id or key, an expired or already answered decision is ignored without a reply and counted by
 `status` (`ignoredAnswers` in `--json`, "Ignored answers" in the text, over 30 days). An answer cut short by a kill is finished at the next
 poll, without a second comment. Only tickets and pull requests still labelled `needs-human` are read.
+With `notify.telegram` (`tokenFile`, `chat`, `users`), `serve` also sends each open decision with options to a Telegram chat, as plain text with one
+button per option (`callback_data` `<id>:<key>`), and a pull request that waits for you as one `Open` button to GitHub, with no answer button. It is
+outbound only: each poll sends what was not sent, then asks `getUpdates` (the offset is `.git/senior-mode/serve/telegram.offset`). A tap is accepted only
+from the configured `chat` and a user of `users` (the chat's own id when empty), for an open decision and one of its options; it then answers the decision
+as `/decide` does, with `via: telegram`, confirms the tap and edits the message to show the choice. Any other tap, and any text message, changes nothing:
+`status` counts the taps it refused over 24 hours. The bot token is read from `tokenFile` (mode 0600, outside the repository) and is in no command line,
+log or message. With the API unreachable, `status` says `telegram: unreachable since <time>`; nothing is lost, the next poll sends what is missing and
+`/decide` on GitHub still answers.
 The circuit breaker's pause has no ticket: it is only sent to the webhook (`number` and `url` are
 `null`) and written on stderr. Ten transient ends in a row of one ticket send one `environment` alert as well. A webhook that does not answer is reported on stderr and never stops
 `serve`.

@@ -69,7 +69,7 @@ echo '[{"path": "src/a.ts", "body": "rename this helper"}]' >"$FIX/review-commen
 SENIOR_MODE_NOW=1800000031 once || fail "D: serve failed: $(cat "$work/out")"
 [ "$(sid_of 72 2)" = "$sid" ] || fail "D: the second session does not try to resume: $(cat "$FIX/args-all-72")"
 [ ! -e "$state/72.json" ] || fail "D: a failed resume was recorded as the ticket's outcome: $(cat "$state/72.json")"
-grep -q 'issues/72/' "$GH_LOG" && fail "D: a failed resume made the ticket needs-human"
+grep 'issues/72/' "$GH_LOG" | grep -vq 'comments?per_page' && fail "D: a failed resume made the ticket needs-human"
 SENIOR_MODE_NOW=1800000032 once || fail "D: serve failed: $(cat "$work/out")"
 [ "$(wc -l <"$FIX/args-all-72")" -eq 3 ] || fail "D: no third session: $(cat "$FIX/args-all-72")"
 sed -n 3p "$FIX/args-all-72" | grep -q -- '--resume' && fail "D: resumed again after the transcript was not found: $(cat "$FIX/args-all-72")"

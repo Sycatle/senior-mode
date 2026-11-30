@@ -348,7 +348,8 @@ model_floor() {
 
 # `model_gate <n> <role>`: may the role of ticket $1 launch? When the floors are broken the launch is refused with the cause `config`:
 # one `config` alert, once per ticket and role, and for a role that is not the implementer's the ticket is needs-human; the ticket
-# of an implementer stays Ready. The refusal ends when the floors hold again.
+# of an implementer stays Ready. The refusal ends when the floors hold again. A floor broken by an invalid config is already
+# alerted by serve_config_watch (#444): no second alert.
 model_gate() {
   local n=$1 role=$2 why mark=$RUN_DIR/$1.confighold.$2
   if why=$(model_floor "$n" "$role"); then
@@ -358,7 +359,8 @@ model_gate() {
   if [ ! -e "$mark" ]; then
     state_put "$mark" "$why"
     echo "#$n: the $role does not launch: $why" >&2
-    notify config "" "#$n: the $role does not launch: $why"
+    [ -s "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/senior-mode/config.invalid" ] ||
+      notify config "" "#$n: the $role does not launch: $why"
     [ "$role" = implementer ] || notify needs-human "$n" "$why"
   fi
   return 1

@@ -77,6 +77,27 @@ gets no comment. It is information, never a gate.
 It adds to any existing protection and does not rewrite it. Repository admins may bypass it,
 explicitly, with `gh pr merge --admin`. Agents may not: the Bash guard denies it.
 
+### Organization rulesets
+
+Protection is decided by the effective rules of the default branch, the ones GitHub computes from every ruleset that applies
+(`GET repos/<repo>/rules/branches/<default>`, read with repository access only). When an organization ruleset gives a rule,
+`setup github` compares those rules with the five above (`deletion`, `non_fast_forward`, `required_linear_history`,
+`pull_request` allowing the project's merge method, and the strict `required_status_checks` with the three statuses) and:
+
+- creates the ruleset `senior-mode` with only the missing rules, or none when nothing is missing, and says where each rule
+  comes from (`rules: linear history from organization ruleset "base"`); an existing `senior-mode` ruleset is left as it is, and a
+  second run changes nothing;
+- reports, without changing them, the rules it cannot satisfy: an approving review count above 0 (the `review` status is set by
+  a reviewer session, not a GitHub approval), merge methods without the project's (`rebase`, or `workflow.merge`), a required
+  status context senior-mode does not publish (one the project's CI publishes is in `workflow.ci.required` with `ci.mode`
+  `existing`), a merge queue and signed commits. They go in `workflow.unmapped` and, with `setup repo --adopt`, under `## Not mapped`
+  of the adoption pull request.
+
+While `workflow.unmapped` holds one, `run` and `serve` do not merge in that repository: the pull request waits with
+`organization ruleset "<name>" requires <rule>`, and `serve` labels it and its ticket `needs-human` once. They never retry, never
+merge with `--admin` and never bypass the ruleset; the other repositories of a served set go on. A rerun of `setup github` refreshes
+the entries once the organization lifts the rule. A repository with no organization ruleset behaves as before.
+
 ### Code owners
 
 When `protected` has globs, `setup github` writes `.github/CODEOWNERS` with one line per glob

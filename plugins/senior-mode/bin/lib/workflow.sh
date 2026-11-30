@@ -2,11 +2,18 @@
 # Following the workflow of the project (spec 409 §3, ADR 0022). Everything here reads the `workflow` object that
 # `setup repo` detected (workflow_get, common.sh) and falls back to today's behaviour for a key that is absent.
 
-# Whether the checkout $1 (default: this one) has a detected workflow.
+# Whether the checkout $1 (default: this one) has a detected workflow. `unmapped` alone is not one: it only says what the
+# organization's rulesets require (setup github), not how the project works.
 workflow_active() {
   local root=${1:-}
   [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-  jq -e '.workflow | type == "object"' "$root/.claude/senior-mode.json" >/dev/null 2>&1
+  jq -e '.workflow | type == "object" and (del(.unmapped) | length) > 0' "$root/.claude/senior-mode.json" >/dev/null 2>&1
+}
+
+# Why a ruleset forbids a merge by senior-mode in the checkout $1 (#738): the entries of workflow.unmapped that name a ruleset, as
+# `organization ruleset "<name>" requires <rule>`, joined by "; ". Nothing when no ruleset holds a rule senior-mode cannot satisfy.
+workflow_ruleset_blocker() {
+  workflow_get unmapped "${1:-}" | jq -r '[.[]? | select(test("^[a-z]+ ruleset \".*\" requires "))] | join("; ")' 2>/dev/null || true
 }
 
 WORKFLOW_DEFAULT_PATTERN='{type}/{issue}-{slug}'

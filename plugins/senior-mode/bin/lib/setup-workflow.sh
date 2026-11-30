@@ -533,9 +533,25 @@ workflow_detect() {
   wf_pr
   wf_branch
   wf_ci
+  wf_rules
   wf_labels
   wf_tracker
   wf_adopt
+}
+
+# The rules of the organization's rulesets that senior-mode cannot satisfy (#738, spec 329 section 7.2), from the effective rules of the
+# default branch: each in the report and, as `unmapped`, in the config, where run and serve read why they do not merge.
+wf_rules() {
+  local rules un line
+  [ -n "$WF_SLUG" ] || return 0
+  rules=$(rules_assess "$(rules_effective "$WF_SLUG" "${WF_REF#origin/}")" "$(jq -r '.merge // "rebase"' <<<"$WF_JSON")" true \
+    "$(jq -c '.ci.required // []' <<<"$WF_JSON")" "$([ "$WF_CI_MODE" = existing ] && echo true || echo false)") || return 0
+  [ "$(jq -r .org <<<"$rules")" = true ] || return 0
+  un=$(jq -c .unmapped <<<"$rules")
+  [ "$un" != '[]' ] || return 0
+  while IFS= read -r line; do WF_UNMAPPED+=("$line"); done < <(jq -r '.unmapped[]' <<<"$rules")
+  wf_put unmapped "$un" "the effective rules of the default branch; serve and run do not merge here while one stands"
+  WF_ND=true
 }
 
 # Settles the findings against the config $1: a key the owner already holds is kept (its value shown), the others are new.

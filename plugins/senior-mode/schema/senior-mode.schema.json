@@ -166,6 +166,7 @@
           }
         },
         "merge": { "type": "string", "enum": ["rebase", "squash", "merge"] },
+        "unmapped": { "type": "array", "items": { "type": "string" }, "description": "What the project requires and senior-mode cannot satisfy. An entry `organization ruleset \"<name>\" requires <rule>` (written by setup github) stops run and serve from merging in this repository." },
         "labels": { "type": "object", "additionalProperties": { "type": "string" } },
         "tracker": {
           "type": "object",

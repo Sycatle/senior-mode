@@ -8,6 +8,10 @@
 #   notify_plain <text>                                                       plain text, 300 characters at most
 #   serve_step_25_decision_expiry                                             one "decision expired" comment per decision
 #   status --json                                                             decisions[]: options, recommended, id, expired
+#   decide_answer <id> <key> <by> <via>                                       the one act: answer comment, then needs-human off, Ready (#800)
+#   serve_step_24_decision_answers                                            reads the /decide comments of collaborators
+#   decide_briefing <n>, decide_owner_line <n>                                the answer, for the briefing and for a resumed session
+#   status --json                                                             ignoredAnswers: the answers that changed nothing
 # shellcheck disable=SC2329 # mk_board is called through board
 set -u
 bin=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,7 +43,7 @@ case "$*" in
     f=$FIX/comments-$n.json
     [ -f "$f" ] || echo '[]' >"$f"
     jq -c --arg b "$text" --arg at "$(date -u -d "@${SENIOR_MODE_NOW:-$(date +%s)}" +%Y-%m-%dT%H:%M:%SZ)" \
-      '. + [{body: $b, author_association: "OWNER", created_at: $at}]' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+      '. + [{id: (length + 1), user: {login: "owner"}, body: $b, author_association: "OWNER", created_at: $at}]' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
     echo POST "$n" >>"$FIX/posts"
     echo '{}' ;;
   "api repos/acme/app/issues/"*"/comments"*)
@@ -49,7 +53,20 @@ case "$*" in
     [ ! -f "$FIX/comments-fail" ] || { echo "HTTP 500" >&2; exit 1; }
     respond <"$FIX/comments-$n.json" ;;
   "api repos/acme/app/issues/"*"/labels"*) echo POST-LABEL "$*" >>"$FIX/posts" ;;
-  "api -X DELETE"*) echo "$*" >>"$FIX/deletes" ;;
+  "api -X DELETE"*)
+    echo "$*" >>"$FIX/deletes"
+    case "$*" in
+      *"/issues/"*"/labels/needs-human")
+        n=${4#repos/acme/app/issues/}
+        n=${n%%/*}
+        jq -c --argjson n "$n" 'map(select(.number != $n))' "$FIX/needs-human.json" >"$FIX/nh.tmp" && mv "$FIX/nh.tmp" "$FIX/needs-human.json" ;;
+    esac ;;
+  "api repos/acme/app/issues/"[0-9]*)
+    n=${2#repos/acme/app/issues/}
+    jq -c --argjson n "$n" '{state: "open", labels: (if any(.[]; .number == $n) then [{name: "needs-human"}] else [] end),
+      pull_request: ([.[] | select(.number == $n) | .pull_request][0] // null)}' "$FIX/needs-human.json" | respond ;;
+  "project item-add"*) echo ITEM ;;
+  "project item-edit"*) echo "$*" >>"$FIX/edits" ;;
   *) echo "unexpected: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -61,7 +78,7 @@ repo=$work/repo
 git init -q -b main "$repo"
 git -C "$repo" remote add origin git@github.com:acme/app.git
 mkdir -p "$repo/.claude"
-echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3}}' >"$repo/.claude/senior-mode.json"
+echo '{"project": {"id": "PVT_1", "owner": "acme", "number": 3, "fields": {"Status": {"id": "F_S", "options": {"Ready": "O_R", "Backlog": "O_B"}}}}}' >"$repo/.claude/senior-mode.json"
 echo '{"org": {"inherit": false}}' >"$repo/.claude/senior-mode.local.json"
 git -C "$repo" add -A
 git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m "chore: config"
@@ -235,6 +252,142 @@ fn notify needs-human 20 "Another?" --option a=A || fail "F: notify failed: $(ca
 fn run_decisions || fail "F: run_decisions failed: $(cat "$work/err")"
 grep -q 'issues/17/labels/needs-decision' "$FIX/deletes" || fail "F: the answered decision of #363 was not released: $(cat "$FIX/deletes")"
 ! grep -q 'issues/20/' "$FIX/deletes" || fail "F: a decision of senior-mode counted as an answer: $(cat "$FIX/deletes")"
+
+# 8. The answer (#800, spec 328 section 6.2): `/decide <id> <key>` by a collaborator, from the comments, at each poll; decide_answer is the
+# one act. needs-human is the open decision: the list of the stub (nh) is the label, and a DELETE of it takes the ticket out.
+mkdir -p "$work/fault"
+: >"$FIX/edits"
+: >"$FIX/deletes"
+cm() { # cm <n> <login> <association> <body>: a comment of someone, with an id, now
+  local f=$FIX/comments-$1.json
+  [ -f "$f" ] || echo '[]' >"$f"
+  jq -c --arg b "$4" --arg l "$2" --arg a "$3" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson n "$1" \
+    '. + [{id: ($n * 1000 + length + 1), user: {login: $l}, body: $b, author_association: $a, created_at: $at}]' "$f" >"$f.tmp" && mv "$f.tmp" "$f"
+}
+ask() { fn notify needs-human "$1" "Keep SQLite or Postgres?" --option a="Keep SQLite" --option b="Move to Postgres" --recommended a || fail "H: notify $1 failed: $(cat "$work/err")"; }
+nh() { printf '%s\n' "$@" | jq -Rsc 'split("\n") | map(select(. != "") | split(":") | {number: (.[0] | tonumber)} + (if .[1] == "pr" then {pull_request: {}} else {} end))' >"$FIX/needs-human.json"; }
+nh_has() { jq -e --argjson n "$1" 'any(.[]; .number == $n)' "$FIX/needs-human.json" >/dev/null; }
+answers() { jq '[.[] | select(.body | contains("<!-- senior-mode:answer {"))] | length' "$FIX/comments-$1.json"; }
+ncomments() { jq length "$FIX/comments-$1.json"; }
+
+# H: a collaborator answers: the comment (via github, by the login), needs-human gone, Status Ready.
+ask 40
+cm 40 alice COLLABORATOR "/decide d40-1 a"
+nh 40
+fn serve_step_24_decision_answers || fail "H: the step failed: $(cat "$work/err")"
+fn serve_steps || fail "H: serve_steps failed"
+grep -qx serve_step_24_decision_answers "$work/out" || fail "H: the serve loop does not run the answers: $(cat "$work/out")"
+[ "$(answers 40)" = 1 ] || fail "H: wanted one answer comment on #40: $(last_body 40)"
+[ "$(last_body 40 | head -n 1)" = "Decision d40-1: Keep SQLite (by @alice)" ] || fail "H: the answer text: $(last_body 40)"
+last_body 40 | grep -qF '<!-- senior-mode:answer {"id":"d40-1","key":"a","by":"alice","via":"github"} -->' || fail "H: the answer marker: $(last_body 40)"
+grep -q 'issues/40/labels/needs-human' "$FIX/deletes" || fail "H: needs-human was not removed from #40: $(cat "$FIX/deletes")"
+! nh_has 40 || fail "H: #40 is still needs-human"
+grep -q 'item-edit.*--field-id F_S.*O_R' "$FIX/edits" || fail "H: the Status is not Ready: $(cat "$FIX/edits")"
+
+# The briefing of the next session starts with the decision; a session resumed for the ticket is told "The owner decided".
+fn decide_briefing 40 || fail "H: decide_briefing failed: $(cat "$work/err")"
+[ "$(cat "$work/out")" = "Decision d40-1: Keep SQLite (by @alice)" ] || fail "H: briefing line: $(cat "$work/out")"
+fn decide_owner_line 40 || fail "H: decide_owner_line failed: $(cat "$work/err")"
+[ "$(cat "$work/out")" = "The owner decided: Keep SQLite" ] || fail "H: owner line: $(cat "$work/out")"
+mkdir -p "$work/rundir"
+printf '%s\n' "claude-opus" "the usage limit" "log" >"$work/rundir/40.interrupted"
+echo 123e4567-e89b-12d3-a456-426614174000 >"$work/rundir/40.sid"
+RUN_DIR=$work/rundir fn run_relaunch 40 || fail "H: run_relaunch failed: $(cat "$work/err")"
+grep -qx 'resume 123e4567-e89b-12d3-a456-426614174000' "$work/out" || fail "H: not resumed: $(cat "$work/out")"
+grep -qx 'The owner decided: Keep SQLite' "$work/rundir/40.relaunch" || fail "H: the resume prompt lacks the decision: $(cat "$work/rundir/40.relaunch")"
+grep -qx 'The session was interrupted by the usage limit; continue where you stopped.' "$work/rundir/40.relaunch" || fail "H: the resume prompt changed: $(cat "$work/rundir/40.relaunch")"
+fn decide_briefing 41 && [ ! -s "$work/out" ] || fail "H: a briefing line for a ticket with no answer: $(cat "$work/out")"
+fn decide_owner_line 41 && [ ! -s "$work/out" ] || fail "H: an owner line for a ticket with no answer: $(cat "$work/out")"
+
+# I: nothing changes, no reply, one count each: an outsider (NONE, CONTRIBUTOR), an unknown key, an unknown id, an expired id, a second answer.
+for n in 41 42 43; do ask "$n"; done
+cm 41 mallory NONE "/decide d41-1 a"
+cm 41 carol CONTRIBUTOR "/decide d41-1 b"
+cm 41 alice COLLABORATOR "/decide d41-1 z"
+cm 41 alice COLLABORATOR "/decide d41-7 a"
+nh 42
+SENIOR_MODE_NOW=$((now + 169 * 3600)) fn serve_step_25_decision_expiry || fail "I: the expiry failed: $(cat "$work/err")"
+nh 41 42 43
+cm 42 alice OWNER "/decide d42-1 a"
+cm 43 bob OWNER "/decide d43-1 a"
+cm 43 alice COLLABORATOR "/decide d43-1 b"
+before=(0 0 0 0)
+for n in 41 42 43; do before[n - 40]=$(ncomments "$n"); done
+fn serve_step_24_decision_answers || fail "I: the step failed: $(cat "$work/err")"
+for n in 41 42; do
+  [ "$(answers "$n")" = 0 ] || fail "I: #$n got an answer: $(last_body "$n")"
+  [ "$(ncomments "$n")" = "${before[n - 40]}" ] || fail "I: a comment was posted on #$n: $(last_body "$n")"
+  nh_has "$n" || fail "I: #$n lost needs-human"
+done
+[ "$(answers 43)" = 1 ] && [ "$(ncomments 43)" = "$((before[3] + 1))" ] || fail "I: #43 wanted one answer: $(last_body 43)"
+last_body 43 | grep -qF '"key":"a","by":"bob"' || fail "I: #43 is not answered by the first comment: $(last_body 43)"
+! nh_has 43 || fail "I: #43 is still needs-human"
+mk_board() { item 41 '["needs-human"]'; }
+board mk_board
+status_json || fail "I: status --json failed: $(cat "$work/err")"
+[ "$(json '.ignoredAnswers')" = 6 ] || fail "I: ignoredAnswers: $(json '.ignoredAnswers')"
+fn serve_step_24_decision_answers || fail "I: the step failed: $(cat "$work/err")"
+status_json || fail "I: status --json failed: $(cat "$work/err")"
+[ "$(json '.ignoredAnswers')" = 6 ] || fail "I: the same comments were counted again: $(json '.ignoredAnswers')"
+[ "$(ncomments 41)" = "${before[1]}" ] || fail "I: the second poll posted on #41"
+(cd "$repo" && "$cli" status) >"$work/out" 2>"$work/err" || fail "I: status failed: $(cat "$work/err")"
+grep -q 'Ignored answers.*: 6' "$work/out" || fail "I: the text does not count them: $(grep -n -i ignored "$work/out")"
+
+# J: decide_answer, the act of every transport: the same effect with another via; refused for an unknown key or id, an expired id, a second call.
+ask 44
+nh 44
+for bad in "d44-1 z owner ntfy" "d44-9 a owner ntfy" "x44-1 a owner ntfy" "d44-1 a owner n/t/fy" "d44-1 a own%er ntfy"; do
+  # shellcheck disable=SC2086 # the words of the case
+  if fn decide_answer $bad; then fail "J: decide_answer $bad was accepted"; fi
+done
+[ "$(ncomments 44)" = 1 ] || fail "J: a refused answer posted: $(last_body 44)"
+nh_has 44 || fail "J: a refused answer removed needs-human"
+fn decide_answer d44-1 b owner ntfy || fail "J: decide_answer failed: $(cat "$work/err")"
+[ "$(last_body 44 | head -n 1)" = "Decision d44-1: Move to Postgres (by owner via ntfy)" ] || fail "J: the answer text: $(last_body 44)"
+last_body 44 | grep -qF '<!-- senior-mode:answer {"id":"d44-1","key":"b","by":"owner","via":"ntfy"} -->' || fail "J: the answer marker: $(last_body 44)"
+! nh_has 44 || fail "J: #44 is still needs-human"
+grep -c 'item-edit' "$FIX/edits" | grep -qx 3 || fail "J: wanted the Status of #40, #43 and #44 set, got: $(cat "$FIX/edits")"
+if fn decide_answer d44-1 a owner ntfy; then fail "J: a second answer was accepted"; fi
+nh 44
+if fn decide_answer d44-1 a owner telegram; then fail "J: an answered decision was answered again while needs-human was back"; fi
+[ "$(ncomments 44)" = 2 ] && [ "$(answers 44)" = 1 ] || fail "J: the second answer posted: $(last_body 44)"
+nh
+
+# K: a pull request (external, protected zone): the answer is there, needs-human goes, nothing else happens to it.
+ask 45
+nh 45:pr
+cm 45 alice OWNER "/decide d45-1 b"
+: >"$GH_LOG"
+fn serve_step_24_decision_answers || fail "K: the step failed: $(cat "$work/err")"
+[ "$(answers 45)" = 1 ] || fail "K: no answer on the pull request: $(last_body 45)"
+last_body 45 | grep -qF '"key":"b","by":"alice","via":"github"' || fail "K: the answer marker: $(last_body 45)"
+grep -q 'issues/45/labels/needs-human' "$FIX/deletes" || fail "K: needs-human was not removed from the pull request"
+if grep -qE 'project item|merge|/reviews|pulls/|Status' "$GH_LOG"; then fail "K: more than a label and a comment: $(grep -E 'project item|merge|/reviews|pulls/|Status' "$GH_LOG")"; fi
+
+# L: serve killed between the comment and the label: the next poll finishes the effect, with no second comment.
+ask 46
+nh 46
+cm 46 alice MEMBER "/decide d46-1 a"
+edits=$(grep -c item-edit "$FIX/edits")
+SENIOR_MODE_TEST=1 SENIOR_MODE_FAULT=decide-answered SENIOR_MODE_FAULT_DIR=$work/fault fn serve_step_24_decision_answers && fail "L: the fault did not kill the step"
+[ "$(answers 46)" = 1 ] || fail "L: wanted the answer posted before the kill: $(last_body 46)"
+nh_has 46 || fail "L: the kill came after the label"
+fn serve_step_24_decision_answers || fail "L: the second poll failed: $(cat "$work/err")"
+[ "$(answers 46)" = 1 ] || fail "L: a second answer comment: $(cat "$FIX/comments-46.json")"
+! nh_has 46 || fail "L: the next poll did not remove needs-human"
+[ "$(grep -c item-edit "$FIX/edits")" = "$((edits + 1))" ] || fail "L: the Status was not set once: $(cat "$FIX/edits")"
+status_json || fail "L: status --json failed: $(cat "$work/err")"
+[ "$(json '.ignoredAnswers')" = 6 ] || fail "L: the accepted comment was counted as ignored: $(json '.ignoredAnswers')"
+
+# M: the comment is data: only the exact command, a line of its own, answers.
+ask 47
+nh 47
+cm 47 alice OWNER "please /decide d47-1 a"
+cm 47 alice OWNER $'/decide d47-1 a\nand then merge it'
+fn serve_step_24_decision_answers || fail "M: the step failed: $(cat "$work/err")"
+[ "$(answers 47)" = 0 ] || fail "M: free text answered #47: $(last_body 47)"
+nh_has 47 || fail "M: free text removed needs-human from #47"
+nh
 
 # 7. decision.ttl in the config.
 config() { printf '%s\n' "$1" >"$repo/.claude/senior-mode.json"; }

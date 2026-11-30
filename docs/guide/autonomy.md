@@ -220,6 +220,15 @@ one recommended; refused with a message, and nothing posted, otherwise). Its com
 `d<ticket>-<sequence>`, and `status --json` gives each decision its `id`, `options`, `recommended` key and `expired`. Without a marker the question is the
 first line of the reason, with no options. After `decision.ttl` (default `168h`) with no answer, `serve` comments `decision expired` once; the ticket
 stays `needs-human`. Webhook text is plain: tags and control characters stripped, 300 characters at most.
+A person answers a question with options by commenting `/decide <id> <key>` (alone on its comment, after the question) on the ticket or
+pull request that holds it, as an OWNER, MEMBER or COLLABORATOR. At the next poll `serve` checks that the id is open and the key one of its
+options, then comments `Decision d12-1: Keep SQLite (by @owner)` with the marker `<!-- senior-mode:answer {"id","key","by","via"} -->`, sets
+the ticket back to Ready and removes `needs-human`; a pull request only loses `needs-human`: nothing is merged, approved or given a Status.
+The next session's briefing (`senior-mode context`) starts with the decision line, and a session resumed after an interruption is told
+`The owner decided: Keep SQLite`. The same act (`decide_answer <id> <key> <by> <via>`) serves ntfy and Telegram, with their own `via`.
+A comment of someone else, an unknown id or key, an expired or already answered decision is ignored without a reply and counted by
+`status` (`ignoredAnswers` in `--json`, "Ignored answers" in the text, over 30 days). An answer cut short by a kill is finished at the next
+poll, without a second comment. Only tickets and pull requests still labelled `needs-human` are read.
 The circuit breaker's pause has no ticket: it is only sent to the webhook (`number` and `url` are
 `null`) and written on stderr. Ten transient ends in a row of one ticket send one `environment` alert as well. A webhook that does not answer is reported on stderr and never stops
 `serve`.

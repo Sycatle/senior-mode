@@ -133,8 +133,48 @@ org_layer_read() { # repository-layer-text local-layer-text
   [ "$missing" != true ] && [ -n "$sha" ] && [ "$sha" != - ] || return 0
   cfg=$dir/$sha/$key.json
   [ -f "$cfg" ] || return 0
-  jq -c --arg s "$sha" --arg src "organization $owner/$repo/$path@${sha:0:7}" \
-    '{sha: $s, source: $src, config: (if type == "object" then del(.org) else {} end)}' "$cfg" 2>/dev/null || return 0
+  jq -c --arg s "$sha" --arg src "organization $owner/$repo/$path@${sha:0:7}" --arg o "$owner" --arg r "$repo" --arg p "$path" --arg k "$key" \
+    '{sha: $s, source: $src, owner: $o, repo: $r, path: $p, key: $k, config: (if type == "object" then del(.org) else {} end)}' "$cfg" 2>/dev/null || return 0
+}
+
+# Fetches the files of the organization layer that the briefing and `check` read, at the commit $4 of $1/$2 (the directory
+# $3): `knowledge/*.md`, `adr/org-*.md` and `vision.md`, one tree read and one read per file (at most 200 files of 64 KB),
+# into $5. Only when something asks for them (org_files), never with the configuration: config.json is the one file every
+# command reads. Fails, leaving nothing, when GitHub does not answer.
+org_files_sync() { # owner repo path sha dest
+  local rows rel size tmp count=0 body
+  rows=$(gh_bound api "repos/$1/$2/git/trees/$4?recursive=1" --jq '.tree[] | select(.type == "blob") | [.path, .size] | @tsv' 2>/dev/null) || return 1
+  mkdir -p "$(dirname "$5")"
+  tmp=$(mktemp -d "$5.tmp.XXXXXX") || return 1
+  while IFS=$'\t' read -r rel size; do
+    [ "${rel#"$3/"}" != "$rel" ] || continue
+    rel=${rel#"$3/"}
+    [[ $rel =~ ^(vision|(knowledge|adr)/[A-Za-z0-9._-]+)\.md$ ]] || continue
+    [[ $rel != adr/* || $rel == adr/org-* ]] || continue
+    [[ ${size:-0} =~ ^[0-9]+$ ]] && [ "${size:-0}" -le 65536 ] || continue
+    count=$((count + 1))
+    [ "$count" -le 200 ] || break
+    mkdir -p "$tmp/$(dirname "$rel")"
+    body=$(gh_bound api "repos/$1/$2/contents/$3/$rel?ref=$4" --jq .content 2>/dev/null) && base64 -d <<<"$body" >"$tmp/$rel" 2>/dev/null || { rm -rf "$tmp"; return 1; }
+  done <<<"$rows"
+  mv "$tmp" "$5" 2>/dev/null || { rm -rf "$tmp"; [ -d "$5" ]; }
+}
+
+# The cached files of the organization layer of this clone, as `<directory><TAB><source>` (the source as in
+# org_layer_read): nothing when no layer was read, a machine file replaces it, or its files could not be fetched. The
+# directory holds `knowledge/`, `adr/` and `vision.md`; it exists, possibly empty, when a layer was read.
+org_files() {
+  local common text="" loc="" got dir owner repo path sha key src
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  [ ! -e "$common/senior-mode/organization.json" ] || return 0
+  text=$(config_repo_text 2>/dev/null) || text=""
+  loc=$(cat "$(dirname "$common")/.claude/senior-mode.local.json" 2>/dev/null) || loc=""
+  got=$(org_layer_read "$text" "$loc") || got=""
+  [ -n "$got" ] || return 0
+  IFS=$'\t' read -r sha owner repo path key src < <(jq -r '[.sha, .owner, .repo, .path, .key, .source] | @tsv' <<<"$got") || return 0
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/senior-mode/org/$owner/$sha/$key.files
+  [ -d "$dir" ] || org_files_sync "$owner" "$repo" "$path" "$sha" "$dir" || return 0
+  printf '%s\t%s\n' "$dir" "$src"
 }
 
 # What the organization layer (JSON $1) may set (#735, spec 329 section 6.1): $2 is the JSON list of the keys that the repository

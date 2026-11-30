@@ -323,6 +323,14 @@ case "${1:-}" in
     [ $# -eq 1 ] || usage
     knowledge_check
     ;;
+  org-refs-check)
+    [ $# -eq 1 ] || usage
+    org_refs_check
+    ;;
+  org-layer-check)
+    [ $# -eq 1 ] || usage
+    org_layer_check
+    ;;
   architecture-check)
     [ $# -eq 1 ] || usage
     architecture_check

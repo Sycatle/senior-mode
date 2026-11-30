@@ -111,9 +111,9 @@ HIERARCHY_DEF=$PART_OF_DEF'def hierarchy($goals):
     def total($k): map(.[$k]) | add // 0;
     def part: {closed: total("closed"), total: total("total")};
     ($goals // []) as $g
-    | def listed($id): $id != null and ($g | any(.id == $id));
+    | def listed($id): $id != null and ($g | any(.id == $id or .alias == $id));
     [.data.repository.milestones.nodes[]? | . as $m | $m.issues.nodes as $is
-      | ([($m.description // "") | split("\n")[] | capture("^\\s*Goal:\\s*(?<g>G[0-9]+)\\b")? | .g][0]) as $goal
+      | ([($m.description // "") | split("\n")[] | capture("^\\s*Goal:\\s*(?<g>(org:)?G[0-9]+)\\b")? | .g][0]) as $goal
       | [$is[] | select(.parent == null and .subIssuesSummary.total == 0) | (.body // "" | part_of) | select(. != null)] as $linked
       | def kids($e): [$is[] | select(.parent == null and .subIssuesSummary.total == 0 and (.body // "" | part_of) == $e.number)];
       [$is[] | select(.subIssuesSummary.total == 0 and (.number | IN($linked[]) | not))] as $tickets
@@ -125,8 +125,8 @@ HIERARCHY_DEF=$PART_OF_DEF'def hierarchy($goals):
            | {number, title, closed: (.subIssuesSummary.completed + ($k | map(select(.state == "CLOSED")) | length)),
               total: (.subIssuesSummary.total + ($k | length)), specs: $specs}]}] as $ms
     | [$ms[] | select(listed(.goal) | not)] as $loose
-    | {goals: (if $goals == null then null else [$goals[] | . as $o | [$ms[] | select(.goal == $o.id)] as $mm
-          | {id, title} + ($mm | part) + {milestones: ($mm | map(.title))}] end),
+    | {goals: (if $goals == null then null else [$goals[] | . as $o | [$ms[] | select(.goal == $o.id or ($o.alias != null and .goal == $o.alias))] as $mm
+          | {id, title} + (if $o.alias != null then {alias: $o.alias} else {} end) + ($mm | part) + {milestones: ($mm | map(.title))}] end),
        noGoal: (if $goals == null then null else ({milestones: ($loose | map(.title))} + ($loose | part)) end),
        milestones: $ms,
        drift: ((if $goals == null then [] else [$loose[]
@@ -148,7 +148,7 @@ HIERARCHY_TEXT_DEF='def hierarchy_lines:
            ($h.milestones[] | "  \(.title): \(.closed)/\(.total) tickets" + (if .goal then " (\(.goal))" else "" end), (.epics[] | eline))
          else
            ($h.goals[] | "  \(.id) \(.title): \(.closed)/\(.total) tickets",
-             (. as $g | $h.milestones[] | select(.goal == $g.id) | mline(""), (.epics[] | eline))),
+             (. as $g | $h.milestones[] | select(.goal == $g.id or ($g.alias != null and .goal == $g.alias)) | mline(""), (.epics[] | eline))),
            (if ($h.noGoal.milestones | length) > 0 then "  No goal: \($h.noGoal.closed)/\($h.noGoal.total) tickets",
              ($h.milestones[] | select(.title as $t | $h.noGoal.milestones | index($t))
                | mline(if .goal == null then ", no Goal: line" else ", Goal: \(.goal) is not in docs/vision.md" end), (.epics[] | eline)) else empty end)
@@ -266,12 +266,28 @@ status_fix() {
   done < <(jq -c '.drift[]' <<<"$1")
   return "$rc"
 }
-# The goals of docs/vision.md under $1 (the root) as [{id, title}], null when there is no file.
-vision_goals() {
-  local file=$1/docs/vision.md
-  [ -f "$file" ] || { echo null; return 0; }
-  md_section "$file" Goals | sed -nE 's/^[-*][[:space:]]+\**(G[0-9]+)\**[[:space:]]*[:.-]?[[:space:]]*(.*)$/\1\t\2/p' |
+# The goals of the vision file $1 as [{id, title}].
+vision_goal_rows() {
+  md_section "$1" Goals | sed -nE 's/^[-*][[:space:]]+\**(G[0-9]+)\**[[:space:]]*[:.-]?[[:space:]]*(.*)$/\1\t\2/p' |
     jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {id: .[0], title: ((.[1] // "") | gsub("\\*\\*"; "") | .[:80])})'
+}
+
+# The goals of docs/vision.md under $1 (the root) as [{id, title}], null when there is no file and no valid vision of the
+# organization (#459). The goals of the organization's vision are `org:G<n>` next to the repository's own; with no vision of
+# its own, `G<n>` names them as well (their `alias` is `org:G<n>`), and `Goal: org:G<n>` always does.
+vision_goals() {
+  local file=$1/docs/vision.md own="" org="" dir src
+  [ ! -f "$file" ] || own=$(vision_goal_rows "$file")
+  if IFS=$'\t' read -r dir src < <(org_files) && [ -f "$dir/vision.md" ] && vision_check "$dir/vision.md" vision.md >/dev/null 2>&1; then
+    org=$(vision_goal_rows "$dir/vision.md")
+  fi
+  if [ -n "$own" ]; then
+    jq -c --argjson o "${org:-[]}" '. + ($o | map(.id = "org:" + .id))' <<<"$own"
+  elif [ -n "$org" ]; then
+    jq -c 'map(. + {alias: ("org:" + .id)})' <<<"$org"
+  else
+    echo null
+  fi
 }
 
 # The hierarchy report ($1 the root): one more GitHub call. It never fails the report: an unreadable answer is a `note`.

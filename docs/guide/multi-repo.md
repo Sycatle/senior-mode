@@ -117,7 +117,7 @@ An organization can set its base configuration once. Configuration has five
 
 **Planned (#735).** What the organization may and may not set:
 
-- Commands do not inherit: `commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown` and `notify.webhook` from
+- Commands do not inherit: `commands`, `checks`, `packages`, `agent.command`, `slot`, `slotUp`, `slotDown` and `notify.webhook` from
   the organization are ignored unless the repository lists the key in `org.allowExec`. Machine keys (`serve.repos`,
   `serve.scope`) do not inherit either.
 - Guards only tighten: `protected`, `secrets` and `envGuard.forbidden` are the union of the layers. The locked safety

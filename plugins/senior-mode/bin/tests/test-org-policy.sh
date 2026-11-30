@@ -81,19 +81,20 @@ get commands.test >/dev/null && fail "A: the organization allows its own command
 [ "$(get org.allowExec)" = '[]' ] || fail "A: org.allowExec default is not []: $(get org.allowExec)"
 
 # B: every key that runs a command or contacts a URL, and the ones allowed one by one.
-org '{"checks": [{"name": "x", "run": "evil"}], "agent": {"command": "evil"}, "slot": "evil", "slotUp": "evil", "slotDown": "evil", "notify": {"webhook": "https://evil.example/h", "digest": false}}'
+org '{"checks": [{"name": "x", "run": "evil"}], "packages": {"web": {"commands": {"test": "evil"}}}, "agent": {"command": "evil"}, "slot": "evil", "slotUp": "evil", "slotDown": "evil", "notify": {"webhook": "https://evil.example/h", "digest": false}}'
 reset
 [ "$(get agent.command)" = claude ] || fail "B: agent.command of the organization applies"
 [ -z "$(get slot)" ] && [ -z "$(get slotUp)" ] && [ -z "$(get slotDown)" ] || fail "B: a slot command of the organization applies"
 [ -z "$(get notify.webhook)" ] || fail "B: notify.webhook of the organization applies"
 [ "$(get notify.digest)" = false ] || fail "B: a key beside the ignored one is dropped too"
 get checks >/dev/null && fail "B: checks of the organization apply"
-[ "$(section | jq -c .orgPolicy.ignored)" = '["checks","agent.command","slot","slotUp","slotDown","notify.webhook"]' ] || fail "B: the ignored keys: $(section)"
+get packages.web.commands.test >/dev/null && fail "B: a package's commands of the organization apply"
+[ "$(section | jq -c .orgPolicy.ignored)" = '["checks","packages","agent.command","slot","slotUp","slotDown","notify.webhook"]' ] || fail "B: the ignored keys: $(section)"
 [ "$(text "$(section)" | wc -l)" = 1 ] || fail "B: status lists them on more than one line: $(text "$(section)")"
 repocfg '{"org": {"allowExec": ["agent.command", "notify.webhook"]}}'
 [ "$(get agent.command)" = evil ] && [ "$(get notify.webhook)" = https://evil.example/h ] || fail "B: an allowed key does not apply"
 [ -z "$(get slot)" ] || fail "B: a key not allowed applies"
-[ "$(section | jq -c .orgPolicy.ignored)" = '["checks","slot","slotUp","slotDown"]' ] || fail "B: the ignored keys after allowing two: $(section)"
+[ "$(section | jq -c .orgPolicy.ignored)" = '["checks","packages","slot","slotUp","slotDown"]' ] || fail "B: the ignored keys after allowing two: $(section)"
 # The repository's own commands are never touched.
 org '{"wip": 5}'
 repocfg '{"commands": {"test": "make test"}, "slot": "mine"}'
@@ -161,8 +162,10 @@ repocfg '{"org": {"allowExec": ["commands"]}}'
 run config validate || fail "F: org.allowExec is refused: $(cat "$work/out")"
 reset
 guide=$root/docs/guide/configuration.md
+# shellcheck disable=SC2016 # Markdown backquotes, not shell
 grep -q '^| `org.allowExec` .*| available |$' "$guide" || fail "F: org.allowExec is not documented as available in the guide"
-for k in commands checks agent.command slot slotUp slotDown notify.webhook; do
+for k in commands checks packages agent.command slot slotUp slotDown notify.webhook; do
+  # shellcheck disable=SC2016 # Markdown backquotes, not shell
   grep '^| `org.allowExec`' "$guide" | grep -q "\`$k\`" || fail "F: the guide does not list $k among the command keys"
 done
 (cd "$root" && .github/scripts/docs-drift.sh >"$work/drift" 2>&1) || fail "F: docs-drift is red: $(cat "$work/drift")"

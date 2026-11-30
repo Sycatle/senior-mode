@@ -116,6 +116,25 @@ serve_sandbox_gate() {
   return 0
 }
 
+# May a session start on this machine (#392)? The Claude auth (a green probe is kept 30 minutes) and the worktree count under
+# autonomy.maxWorktrees (cleaned first) are looked at before each launch; a red one holds every launch with its exact cause
+# (serve_hold_set). The disk and `gh auth status` are the poll's (serve_probe_cheap), the memory and the load the ceilings'.
+serve_health_gate() {
+  local why
+  why=$(serve_probe_ttl claude-auth 1800) || {
+    serve_health_hold claude-auth "$why"
+    return 1
+  }
+  why=$(serve_probe worktrees) || {
+    serve_health_hold worktrees "$why"
+    return 1
+  }
+}
+serve_health_hold() {
+  serve_hold_set "$1" "$2"
+  [ -n "$SERVE_HELD" ] || SERVE_HELD="held, environment problem ($1): $2"
+}
+
 # May a session start now? Not when serve is stopping, held back (serve_hold), without a free slot or after the
 # failures the breaker counts, nor a ticket $1 that waits on an environment problem of its own; then the guards (#117) are in place and no ceiling is reached. What it says, it
 # says once per poll.
@@ -132,6 +151,7 @@ serve_can_launch() {
   fi
   [ "$SERVE_GUARDS" = ok ] || return 1
   serve_sandbox_gate || return 1
+  serve_health_gate || return 1
   if [ -z "$SERVE_WAIT" ] && SERVE_WAIT=$(serve_ceiling); then
     echo "serve: waiting for the next poll: $SERVE_WAIT"
   fi

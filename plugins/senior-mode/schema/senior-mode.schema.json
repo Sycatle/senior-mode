@@ -602,6 +602,7 @@
         "minMemoryMB": { "type": "integer", "minimum": 0 },
         "quotaReserve": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Percent of the subscription's usage windows kept for interactive use: serve may use the rest (100 minus this, 10 less while an interactive claude runs) and slows down in bands before it." },
         "minDiskMB": { "type": "integer", "minimum": 0 },
+        "maxWorktrees": { "type": "integer", "minimum": 0, "description": "Worktrees of the repository above which serve cleans, then holds every launch. 0 (the default) means 4 per slot (4 × autonomy.parallel)." },
         "startupSeconds": { "type": "integer", "minimum": 0, "description": "Seconds after which a session that died at once counts as a startup death." },
         "startupMinutes": { "type": "integer", "minimum": 1, "description": "Minutes of nothing at all after which the watchdog stops a session." },
         "stallMinutes": { "type": "integer", "minimum": 1, "description": "Minutes without any change after which the watchdog stops a session." },

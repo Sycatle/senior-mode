@@ -218,6 +218,20 @@ hours, what waits for a human, the tokens and their estimated cost, the work in 
 (`reason` is the same in words, `digest` the facts). Nothing is sent when nothing was merged or closed and no token
 was used. The day of the last attempt is kept in `.git/senior-mode/serve/digest-at`.
 
+### Self-health before a launch
+
+Before each launch `serve` looks at the machine, with what is cheap kept: the Claude auth (`claude auth status`, else a one-word
+session; a green answer is kept 30 minutes), `gh auth status` (a green answer is kept 5 minutes), the worktrees of the repository
+under `autonomy.maxWorktrees` (4 per slot by default), the free disk under `autonomy.minDiskMB`, and the memory and load
+ceilings of the launches. A worktree count over the limit is cleaned first (`senior-mode clean`, `git worktree prune`), a full
+disk too (logs over 7 days, `git gc --auto`); what stays red holds every launch with its exact cause (`claude-auth`, `gh-auth`,
+`worktrees`, `disk`) and the hold lifts by itself once its probe is green, as any environment hold. When the
+clock of the machine jumps by more than an hour between two polls (set by hand or by NTP: the time that passed on the wall clock
+differs from the machine's uptime; a suspend, a reboot or a stopped `serve` is no jump) `serve` says
+`serve: the clock jumped by <n> seconds since the last poll` once and moves every timer by the jump (the usage limit, the
+backoffs, the pause, the hold, the hourly counts of launches, the retries): each keeps the time it had left. The wall time and
+the uptime of the last poll are in `.git/senior-mode/serve/clock-at`.
+
 ### Dead-man's switch
 
 With `notify.heartbeat.url`, `serve` pings a service that alerts you when the pings stop (ntfy, healthchecks.io, a
@@ -945,7 +959,7 @@ that its worker lost stays in place until a person releases it.
 ### Reloading the config
 
 `serve` reads the config of the default branch again at each poll, so a merged change of the autonomy settings (`autonomy.parallel`,
-`autonomy.maxConsecutiveFailures`, the hourly limits, `serve.breakerMax`, `autonomy.minDiskMB`, `autonomy.escalate`, `autonomy.merge`,
+`autonomy.maxConsecutiveFailures`, the hourly limits, `serve.breakerMax`, `autonomy.minDiskMB`, `autonomy.maxWorktrees`, `autonomy.escalate`, `autonomy.merge`,
 `protected` and the other numeric keys of the `serve` and `autonomy` blocks) is in force at the next poll, without a restart. The log says
 `serve: config reloaded: <key> <old> -> <new>`. `SIGHUP` reloads at once instead of waiting for the poll. Nothing running is stopped: lowering
 `autonomy.parallel` below the number of sessions that run only holds back new launches until fewer run; `serve.interval` applies at the next

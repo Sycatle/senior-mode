@@ -18,6 +18,8 @@ usage() {
 . "$LIB/config.sh"
 # shellcheck source=lib/models.sh
 . "$LIB/models.sh"
+# shellcheck source=lib/roles.sh
+. "$LIB/roles.sh"
 # shellcheck source=lib/doctor.sh
 . "$LIB/doctor.sh"
 # shellcheck source=lib/workflow.sh

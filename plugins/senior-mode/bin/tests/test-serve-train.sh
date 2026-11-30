@@ -94,7 +94,8 @@ tip=$(train '.entries[-1].sha')
 [ ! -e "$state/train.check.log" ] || fail "TC: check ran on a tree it passed: $(cat "$state/train.check.log")"
 [ "$(train .phase)" = merging ] && [ "$(train .check.state)" = success ] || fail "TC: the cached result is not kept: $(cat "$state/train" 2>&1)"
 
-# TR: a red tip is not kept: no train, the pull requests go on one at a time (failure isolation is #421); its tree is not checked again.
+# TR: a red tip is isolated (#421, test-serve-bisect.sh): #162 breaks the combination, so the train keeps #161 alone, merging, and
+# #162 is out of it; its tree is not checked again at the next poll.
 set_check '[ ! -e f62.txt ]'
 prs_reset
 pr 161 feat/61-x "$sha61" clean
@@ -103,8 +104,8 @@ green "$sha61"
 green "$sha62"
 fresh
 once || fail "TR: serve failed: $(cat "$work/out")"
-[ "$(sig_runs 'f61.txt+f62.txt')" = 1 ] || fail "TR: check did not run once on the tip: $(cat "$runs")"
-[ ! -e "$state/train" ] || fail "TR: a red tip was kept as a train: $(cat "$state/train")"
+[ "$(sig_runs 'f61.txt+f62.txt')" = 2 ] || fail "TR: check did not run on the tip and on its confirmation: $(cat "$runs")"
+[ "$(train '[.entries[].pr] | join(" ")')" = 161 ] && [ "$(train '[.evicted[].pr] | join(" ")')" = 162 ] || fail "TR: the green entry is not the train, or the culprit is not out of it: $(cat "$state/train" 2>&1)"
 grep -q 'the train of #161, #162 fails its check on the tip' "$work/out" || fail "TR: the red tip is not said: $(cat "$work/out")"
 prs_reset
 pr 161 feat/61-x "$sha61" clean
@@ -112,7 +113,7 @@ pr 162 feat/62-x "$sha62" clean
 green "$sha61"
 green "$sha62"
 once || fail "TR: serve failed: $(cat "$work/out")"
-[ "$(sig_runs 'f61.txt+f62.txt')" = 1 ] || fail "TR: a tree that failed was checked again: $(cat "$runs")"
+[ "$(sig_runs 'f61.txt+f62.txt')" = 2 ] || fail "TR: a tree that failed was checked again: $(cat "$runs")"
 set_check
 
 # TS: autonomy.train bounds the train (2 of 4 pull requests), and only a queueable pull request goes in: one whose statuses are not green

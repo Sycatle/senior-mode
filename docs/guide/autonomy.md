@@ -1076,9 +1076,17 @@ head, speculative commit and tree, the `phase` `building`, `checking` or `mergin
 
 `check` runs once, on the tip, in a worktree of its own under a slot (it waits for the next poll when all `autonomy.parallel`
 slots are taken). Its result is kept by tree (`train-check-<tree>`): a train rebuilt because the base branch moved or an entry
-changed, whose tip has the same tree, runs no check. A green tip moves the train to `merging`; a red one drops it (the pull requests
-go on one at a time as with `autonomy.train: 1`). A red base branch (`senior-mode/ci` failure on its head) forms no train: it is the
+changed, whose tip has the same tree, runs no check. A green tip moves the train to `merging`. A red base branch (`senior-mode/ci` failure on its head) forms no train: it is the
 `main-red` hold, with its one alert. With `autonomy.train: 1` or `autonomy.merge: false` no train file is written.
+
+A red tip is isolated: when the base branch is red too the queue says "main is red", holds as above and blames nobody; otherwise
+`check` runs on the prefixes of the ordered entries, bisecting for the first red one (the prefix of the middle, then of what is left;
+the tip is run again when no prefix is red). The entry that makes it is the culprit: the entries before it, green together, stay in the
+train (`merging`), the ones after it are not blamed and form the next train, and the culprit (`evicted` in the train file) gets a
+comment with the log of the combination, is kept out of the merges and the trains while its head is the one that broke them, and its
+ticket session resumes with it as in a review round (two rounds with the reviewer's, then best-of or `needs-human`). A tip that is
+red once and green on every prefix and on a second run is a flaky check: the train is rebuilt once; the same train again sends its
+pull requests to `needs-human`.
 
 ### Session slots
 

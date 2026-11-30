@@ -575,8 +575,9 @@ case_tmux_leftovers() {
 
 # --- the runner ---
 
-# demo.sh is not on the serve path: test-demo.sh covers its fault point.
-fault_names=$(grep -rhoE --exclude=demo.sh 'fault_point [a-z-]+' "$libs" | sed 's/fault_point //' | sort -u)
+# demo.sh is not on the serve path: test-demo.sh covers its fault point. No case of the sweep has a decision to answer:
+# test-decide.sh (L) covers decide-answered.
+fault_names=$(grep -rhoE --exclude=demo.sh --exclude=decide.sh 'fault_point [a-z-]+' "$libs" | sed 's/fault_point //' | sort -u)
 for p in $fault_names; do
   [[ " $sweep " == *" $p "* ]] || echo "FAIL: the fault point $p of the code is not in the sweep"
 done >"$work/res/names"

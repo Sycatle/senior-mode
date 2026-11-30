@@ -48,7 +48,7 @@ DEFAULTS='{
 # What an organization layer may not set (#735, spec 329 section 6.1; org_policy in org.sh). The keys that run a command or
 # contact a URL on the machine are ignored from the organization unless the repository lists the key in `org.allowExec`; the
 # keys that name this machine are always ignored. Add a key that runs a command here.
-ORG_EXEC_KEYS='["commands","checks","agent.command","slot","slotUp","slotDown","notify.webhook"]'
+ORG_EXEC_KEYS='["commands","checks","packages","agent.command","slot","slotUp","slotDown","notify.webhook"]'
 ORG_MACHINE_KEYS='["serve.repos","serve.worker","serve.scope"]'
 die() {
   echo "senior-mode: $*" >&2

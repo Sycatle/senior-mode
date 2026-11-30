@@ -201,7 +201,7 @@ ticket that adds each, and the plugin does not know them yet: `config get` and `
 | `org.repo` | `.github` | Repository of the owner that holds the organization layer | repository, local | available |
 | `org.path` | `senior-mode` | Directory of that repository that holds it; selects one of several product directories | repository, local | available |
 | `org.ref` | default branch | Branch, tag or commit of the organization layer to read, to pin it | repository, local | available |
-| `org.allowExec` | `[]` | Keys that run a command (`commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown`, `notify.webhook`) accepted from the organization layer; every other key that runs a command is ignored when the organization sets it | repository, local | available |
+| `org.allowExec` | `[]` | Keys that run a command (`commands`, `checks`, `packages`, `agent.command`, `slot`, `slotUp`, `slotDown`, `notify.webhook`) accepted from the organization layer; every other key that runs a command is ignored when the organization sets it | repository, local | available |
 | `project.home` | written by `setup github --project` | The repository that holds the Project's duties (digest, Ready-by-rule pass); every member names the same one | repository | available |
 
 ## Validation and the JSON schema
@@ -264,7 +264,7 @@ missing repository or directory is an empty layer, checked again after an hour. 
 What the organization may not set (spec 329 §6.1): a configuration that anyone with write access to one repository can
 change must not run code on every machine that serves the others.
 
-- **Commands do not inherit.** `commands`, `checks`, `agent.command`, `slot`, `slotUp`, `slotDown` and `notify.webhook` are
+- **Commands do not inherit.** `commands`, `checks`, `packages`, `agent.command`, `slot`, `slotUp`, `slotDown` and `notify.webhook` are
   ignored when they come from the organization, unless the repository (or its local file) lists the key in `org.allowExec`:
   `{"org": {"allowExec": ["commands"]}}`. `config explain commands.test` says `ignored: runs commands, needs org.allowExec`,
   `config validate` warns, and `status` lists the ignored keys on one line.

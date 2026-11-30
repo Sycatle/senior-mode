@@ -7,6 +7,8 @@
 . "$(dirname "$0")/lib/serve-fixture.sh"
 
 echo '[]' >"$FIX/issues.json"
+# autonomy.train 1 throughout: the check of these repositories is red on the base branch itself (a merge turns it red), so a train would
+# blame its pull request (#421); the merge of a single pull request is what is under test.
 committer=(-c user.name=t -c user.email=t@t)
 # breakmain: a commit on the base branch that adds a failing check (the commit a merge brings); $parent is the head before it.
 breakmain() {
@@ -44,7 +46,7 @@ prs_clean() { prs_reset; rm -f "$FIX/pr-created" "$FIX/issue-patch" "$FIX"/body-
 # RV1: the merge turns the base branch red while its parent passed: a revert pull request is opened (title, body with the ticket, the
 # failing check and its output), on a branch of the revert issue, which is In review; its head is checked and published; the ticket
 # is reopened (open, Backlog, needs-human, the failing output in a comment) and one revert alert is sent.
-config '{}' '{}' '{"webhook": "https://hooks.example/senior", "batchMinutes": 0}'
+config '{"train": 1}' '{}' '{"webhook": "https://hooks.example/senior", "batchMinutes": 0}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -81,7 +83,7 @@ git -C "$repo" push -q origin --delete "$branch" 2>/dev/null || true
 
 # RV2: the parent was red already: the red predates the merge, no revert; the issue of the red base branch, as before. A parent with
 # no status is checked: red too, no revert.
-config '{}'
+config '{"train": 1}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -92,7 +94,7 @@ once || fail "RV2: serve failed: $(cat "$work/out")"
 [ "$(reverts_open)" = 0 ] || fail "RV2: a revert for a merge whose parent was red: $(cat "$FIX/pr-created")"
 jq -e 'any(.[]; .title | test("fails its checks"))' "$FIX/issues.json" >/dev/null || fail "RV2: no issue for the red base branch: $(cat "$FIX/issues.json")"
 grep -q 'issues/70 -X PATCH' "$FIX/issue-patch" 2>/dev/null && fail "RV2: ticket #70 reopened with no revert"
-config '{}'
+config '{"train": 1}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -105,7 +107,7 @@ once || fail "RV2: serve failed: $(cat "$work/out")"
 
 # RV3: the revert does not fix it (it fails its own check): no pull request, its issue is closed, the issue of the red base branch is
 # filed, and the ticket is not reopened.
-config '{}'
+config '{"train": 1}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -120,7 +122,7 @@ jq -e 'any(.[]; .title | test("fails its checks"))' "$FIX/issues.json" >/dev/nul
 grep -q 'issues/70 -X PATCH.*state=open' "$FIX/issue-patch" 2>/dev/null && fail "RV3: a ticket reopened with no revert"
 
 # RV4: at most one revert in flight: a revert pull request is open, so another red merge opens none.
-config '{}'
+config '{"train": 1}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -135,7 +137,7 @@ jq -e 'any(.[]; .title | test("fails its checks"))' "$FIX/issues.json" >/dev/nul
 git -C "$repo" push -q origin --delete revert/990-pr1 2>/dev/null || true
 
 # RV5: autonomy.revert false: only the issue and the pause.
-config '{"revert": false}'
+config '{"revert": false, "train": 1}'
 boardx "70:In review:S:P1 next"
 prs_clean
 breakmain
@@ -149,7 +151,7 @@ jq -e 'any(.[]; .title | test("fails its checks"))' "$FIX/issues.json" >/dev/nul
 
 # RV6: a red base branch pauses the merges, but the revert's: the pull request of a ticket waits (and says why), the revert pull request
 # merges; once the head is green again the first one merges.
-config '{}'
+config '{"train": 1}'
 boardx "71:In review:S:P0 now" "777:In review:S:P1 next"
 prs_clean
 head=$(git -C "$repo" rev-parse origin/main)

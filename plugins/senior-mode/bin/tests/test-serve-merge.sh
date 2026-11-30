@@ -180,7 +180,8 @@ rm -f "$FIX/open-prs.json"
 # BS: after a merge, the head of the base branch is checked and the result is published there (#683). Two pull requests green
 # on their own can fail together: the failure is published on the head, every launch is held, and a P0 ticket names the
 # failing check. A green head gets its success and no hold.
-config '{}'
+# autonomy.train 1: the check of this repository is red on the base branch too; a train would blame the pull request (#421).
+config '{"train": 1}'
 boardx "96:In review:S:P1 next" "97:Ready:S:P1 next"
 prs_reset
 sha96=$(mkbranch feat/96-x f96.txt)

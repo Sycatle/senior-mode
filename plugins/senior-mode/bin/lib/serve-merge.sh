@@ -598,13 +598,14 @@ serve_daemon_rebase() {
 
 # The merge train (spec 327 section 4, ADR 0023, #737): the queueable pull requests stacked on the base branch, checked once on
 # the tip. State is `train` in the serve dir: {id, base, phase building|checking|merging, entries [{pr, ticket, ref, head, sha,
-# tree}], check {state, description}}. The merge of its entries and the isolation of a red tip are the next tickets (#372, #421).
+# tree}], check {state, description}, evicted [{pr, ticket}]}. The merge of its entries is the next ticket (#372); a red tip is isolated (#421).
 # Can the pull request $2 (ticket $1, head $3) join a train? It passes run_blocker (a branch behind its base too: the stack
 # rebases it), its base is the base branch, and its ci and review statuses are success on its head, as serve_prs asks of a merge.
 # $4 is the board.
 serve_queueable() {
   local t=$1 pr=$2 sha=$3 states ci review gate pull reason main=${RUN_BASE#origin/}
   [ ! -e "$SERVE_DIR/queued-$pr" ] && [ ! -e "$SERVE_DIR/rebased-$pr" ] || return 1
+  [ "$(serve_culprit_head "$pr")" != "$sha" ] || return 1
   states=$(serve_states "$sha") || return 1
   ci=$(jq -r '.["senior-mode/ci"] // empty' <<<"$states")
   review=$(jq -r '.["senior-mode/review"] // empty' <<<"$states")
@@ -645,6 +646,7 @@ serve_train() {
     rm -f "$SERVE_DIR/train"
     return 0
   fi
+  serve_train_culprits "$prs"
   base=$(git rev-parse -q --verify "$RUN_BASE^{commit}") || return 0
   if train=$(state_json "$SERVE_DIR/train"); then
     if serve_train_valid "$train" "$base" "$prs"; then
@@ -678,7 +680,7 @@ serve_train_form() {
   fi
   id=${base:0:7}-$(serve_now)
   jq -nc --arg id "$id" --arg base "$base" '{id: $id, base: $base, phase: "building", entries: [], check: null}' | state_write "$SERVE_DIR/train"
-  find "$SERVE_DIR" -maxdepth 1 -name 'train-check-*' -mtime +7 -delete 2>/dev/null || true
+  find "$SERVE_DIR" -maxdepth 1 \( -name 'train-check-*' -o -name 'train-log-*' \) -mtime +7 -delete 2>/dev/null || true
   git_bound fetch -q origin 2>/dev/null || true
   wt=$(worktree_path "$RUN_ROOT" train)
   git worktree remove --force "$wt" 2>/dev/null || true
@@ -718,46 +720,200 @@ serve_train_form() {
   serve_train_check "$train"
 }
 
-# Checks the tip of the train $1, once: a tree that was checked (`train-check-<tree>`, whatever its result) runs no check; else
-# `check` runs in a detached worktree of the tip, under a slot, which needs a free one of autonomy.parallel (it waits for the
-# next poll otherwise). A green tip moves the train to merging; a red one drops it, its pull requests go on one at a time.
-serve_train_check() {
-  local train=$1 tip tree wt log="$SERVE_DIR/train.check.log" res state desc rc=0 pulls cached=true
-  tip=$(jq -r '.entries[-1].sha' <<<"$train")
-  tree=$(jq -r '.entries[-1].tree' <<<"$train")
-  if ! res=$(state_json "$SERVE_DIR/train-check-$tree"); then
-    cached=false
-    if [ "${#running[@]}" -ge "$SERVE_PARALLEL" ]; then
-      echo "serve: the train waits for a free slot to check its tip"
-      return 0
-    fi
-    wt=$(worktree_path "$RUN_ROOT" train)
-    git worktree remove --force "$wt" 2>/dev/null || true
-    if ! git worktree add -q --detach "$wt" "$tip" 2>/dev/null; then
-      echo "serve: could not open a worktree of the train's tip ${tip:0:7} to check it; the train is formed again" >&2
-      rm -f "$SERVE_DIR/train"
-      return 0
-    fi
-    serve_install "$wt" >"$log" 2>&1 || true
-    (cd "$wt" && "$SELF" slot -- "$SELF" check) >>"$log" 2>&1 || rc=$?
-    state=$(cd "$wt" && sed -n 1p "$(check_record "$tip")" 2>/dev/null) || state=""
-    desc=$(cd "$wt" && sed -n 2p "$(check_record "$tip")" 2>/dev/null) || desc=""
-    git worktree remove --force "$wt" 2>/dev/null || true
-    [ "$state" = success ] || state=failure
-    [ -n "$desc" ] || desc="check exited $rc (log $log)"
-    res=$(jq -nc --arg s "$state" --arg d "$desc" '{state: $s, description: $d}')
-    printf '%s\n' "$res" | state_write "$SERVE_DIR/train-check-$tree"
+# Runs `check` once on the commit $1 of the train, whose tree is $2: a tree that was checked (`train-check-<tree>`, whatever its
+# result) runs no check, unless $3 is true; else `check` runs in a detached worktree of the commit, under a slot, which needs a
+# free one of autonomy.parallel. The result, {state, description}, is in SERVE_TRAIN_RES, whether the tree was checked before in
+# SERVE_TRAIN_CACHED; the tail of the log of a run is kept (`train-log-<tree>`) for the comment of a culprit. Returns 1 when it
+# did not run (no free slot: the next poll tries again), 2 when no worktree could be opened (the train is formed again).
+serve_train_run() {
+  local sha=$1 tree=$2 again=${3:-false} wt log="$SERVE_DIR/train.check.log" state desc rc=0
+  SERVE_TRAIN_CACHED=true
+  if [ "$again" != true ] && SERVE_TRAIN_RES=$(state_json "$SERVE_DIR/train-check-$tree"); then
+    return 0
   fi
-  state=$(jq -r .state <<<"$res")
-  desc=$(jq -r .description <<<"$res")
+  SERVE_TRAIN_CACHED=false
+  if [ "${#running[@]}" -ge "$SERVE_PARALLEL" ]; then
+    echo "serve: the train waits for a free slot to check ${sha:0:7}"
+    return 1
+  fi
+  wt=$(worktree_path "$RUN_ROOT" train)
+  git worktree remove --force "$wt" 2>/dev/null || true
+  if ! git worktree add -q --detach "$wt" "$sha" 2>/dev/null; then
+    echo "serve: could not open a worktree of the train's commit ${sha:0:7} to check it; the train is formed again" >&2
+    return 2
+  fi
+  serve_install "$wt" >"$log" 2>&1 || true
+  (cd "$wt" && "$SELF" slot -- "$SELF" check) >>"$log" 2>&1 || rc=$?
+  state=$(cd "$wt" && sed -n 1p "$(check_record "$sha")" 2>/dev/null) || state=""
+  desc=$(cd "$wt" && sed -n 2p "$(check_record "$sha")" 2>/dev/null) || desc=""
+  git worktree remove --force "$wt" 2>/dev/null || true
+  [ "$state" = success ] || state=failure
+  [ -n "$desc" ] || desc="check exited $rc (log $log)"
+  SERVE_TRAIN_RES=$(jq -nc --arg s "$state" --arg d "$desc" '{state: $s, description: $d}')
+  printf '%s\n' "$SERVE_TRAIN_RES" | state_write "$SERVE_DIR/train-check-$tree"
+  tail -n 40 "$log" | state_write "$SERVE_DIR/train-log-$tree"
+}
+
+# The check of the prefix of the first $2 entries of the train $1 (its tip when $2 is all of them): serve_train_run, with $3 as
+# its `again`. Returns 1 when it did not run; a train whose worktree could not be opened is dropped.
+serve_train_prefix() {
+  local rc=0
+  serve_train_run "$(jq -r --argjson n "$2" '.entries[$n - 1].sha' <<<"$1")" "$(jq -r --argjson n "$2" '.entries[$n - 1].tree' <<<"$1")" "${3:-false}" || rc=$?
+  [ "$rc" -ne 2 ] || rm -f "$SERVE_DIR/train"
+  [ "$rc" -eq 0 ]
+}
+
+# Checks the tip of the train $1, once (serve_train_run). A green tip moves the train to merging; a red one is isolated
+# (serve_train_isolate).
+serve_train_check() {
+  local train=$1 k tip pulls state desc key
+  k=$(jq '.entries | length' <<<"$train")
+  serve_train_prefix "$train" "$k" || return 0
+  tip=$(jq -r '.entries[-1].sha' <<<"$train")
+  state=$(jq -r .state <<<"$SERVE_TRAIN_RES")
+  desc=$(jq -r .description <<<"$SERVE_TRAIN_RES")
   if [ "$state" != success ]; then
     pulls=$(jq -r '[.entries[] | "#\(.pr)"] | join(", ")' <<<"$train")
-    echo "serve: the train of $pulls fails its check on the tip (${tip:0:7}): $desc; its pull requests go on one at a time" >&2
+    echo "serve: the train of $pulls fails its check on the tip (${tip:0:7}): $desc; looking for the pull request that breaks it" >&2
+    serve_train_isolate "$train"
+    return 0
+  fi
+  key=$(jq -r '[.entries[].head] | join(",")' <<<"$train")
+  [ "$(state_get "$SERVE_DIR/train-flaky" '[0-9a-f,]+')" != "$key" ] || rm -f "$SERVE_DIR/train-flaky"
+  jq -c --argjson c "$SERVE_TRAIN_RES" '.phase = "merging" | .check = $c' <<<"$train" | state_write "$SERVE_DIR/train"
+  echo "serve: train $(jq -r .id <<<"$train"): $k pull request(s) stacked on $RUN_BASE, the tip ${tip:0:7} passes its check$([ "$SERVE_TRAIN_CACHED" = false ] || echo ' (tree already checked)')"
+}
+
+# The tip of the train $1 is red: which pull request breaks it (#421). A red base branch is not the train's doing: it is reported
+# ("main is red"), the launches are held (main-red) and the train is dropped. Otherwise `check` runs on the prefixes of the ordered
+# entries, bisecting for the first red one (the prefix of the middle, then of the middle of what is left: ceil(log2 k) runs, each
+# result cached by tree, so that a bisection cut short by a missing slot goes on at the next poll). The tip is run again when no
+# red prefix was seen: a failure that does not reproduce is a flaky check (serve_train_flaky). The entry that makes the first red
+# prefix is the culprit (serve_train_culprit); the entries before it, green together, stay in the train, merging.
+serve_train_isolate() {
+  local train=$1 k lo hi mid seen=false why
+  if ! why=$(serve_probe_main); then
+    echo "serve: main is red ($why): the train is not blamed on its pull requests" >&2
+    serve_hold_set main-red "$why"
+    [ -n "$SERVE_HELD" ] || SERVE_HELD="held, environment problem (main-red): $why"
     rm -f "$SERVE_DIR/train"
     return 0
   fi
-  jq -c --argjson c "$res" '.phase = "merging" | .check = $c' <<<"$train" | state_write "$SERVE_DIR/train"
-  echo "serve: train $(jq -r .id <<<"$train"): $(jq '.entries | length' <<<"$train") pull request(s) stacked on $RUN_BASE, the tip ${tip:0:7} passes its check$([ "$cached" = false ] || echo ' (tree already checked)')"
+  k=$(jq '.entries | length' <<<"$train")
+  lo=1
+  hi=$k
+  while [ "$lo" -lt "$hi" ]; do
+    mid=$(((lo + hi) / 2))
+    serve_train_prefix "$train" "$mid" || return 0
+    if [ "$(jq -r .state <<<"$SERVE_TRAIN_RES")" = success ]; then
+      lo=$((mid + 1))
+    else
+      hi=$mid
+      seen=true
+    fi
+  done
+  if [ "$seen" != true ]; then
+    serve_train_prefix "$train" "$k" true || return 0
+    if [ "$(jq -r .state <<<"$SERVE_TRAIN_RES")" = success ]; then
+      serve_train_flaky "$train"
+      return 0
+    fi
+  fi
+  serve_train_culprit "$train" "$lo"
+}
+
+# The tip of the train $1 was red and is green when run again, with every prefix green: a flaky check. The train is rebuilt once,
+# its tip checked again (the green result is not kept); a second time for the same train (the same heads) it goes to needs-human.
+serve_train_flaky() {
+  local train=$1 key tip pulls e t pr
+  key=$(jq -r '[.entries[].head] | join(",")' <<<"$train")
+  tip=$(jq -r '.entries[-1].tree' <<<"$train")
+  pulls=$(jq -r '[.entries[] | "#\(.pr)"] | join(", ")' <<<"$train")
+  rm -f "$SERVE_DIR/train-check-$tip" "$SERVE_DIR/train"
+  if [ "$(state_get "$SERVE_DIR/train-flaky" '[0-9a-f,]+')" = "$key" ]; then
+    echo "serve: flaky check again on the train of $pulls: a person decides"
+    rm -f "$SERVE_DIR/train-flaky"
+    while IFS=$'\t' read -r t pr; do
+      serve_needs_human "$t" "$pr" "the check of the train it is stacked in ($pulls) failed on its tip and passed on every prefix, twice: a flaky check, which a person has to look at"
+    done < <(jq -r '.entries[] | "\(.ticket)\t\(.pr)"' <<<"$train")
+    return 0
+  fi
+  state_put "$SERVE_DIR/train-flaky" "$key"
+  echo "serve: flaky check: the train of $pulls failed on its tip and no prefix is red; it is rebuilt once"
+}
+
+# The entry $2 (from 1) of the train $1 is the first red prefix: it breaks the combination. The entries before it, green together,
+# stay in the train (merging, its check the one of their prefix); the ones after it are neither blamed nor kept, they form the
+# next train; the culprit is evicted (`evicted` in the train file) and gets the log of the combination as a comment, then its ticket
+# session resumes with it (serve_train_fix). `train-culprit-<pr>` (head, ticket) keeps it out of the merges and the next trains
+# while its head is the one that broke the train.
+serve_train_culprit() {
+  local train=$1 n=$2 e t pr head tree ahead res log="" desc ev
+  e=$(jq -c --argjson n "$n" '.entries[$n - 1]' <<<"$train")
+  t=$(jq -r .ticket <<<"$e")
+  pr=$(jq -r .pr <<<"$e")
+  head=$(jq -r .head <<<"$e")
+  tree=$(jq -r .tree <<<"$e")
+  ahead=$(jq -r --argjson n "$n" '[.entries[:$n - 1][] | "#\(.pr)"] | join(", ")' <<<"$train")
+  desc=$(state_json "$SERVE_DIR/train-check-$tree" | jq -r '.description // empty') || desc=""
+  [ ! -s "$SERVE_DIR/train-log-$tree" ] || log=$(cat "$SERVE_DIR/train-log-$tree")
+  echo "serve: pull request #$pr (ticket #$t) breaks the train: the check fails with ${ahead:-$RUN_BASE alone} and it, not without it"
+  if [ "$n" -gt 1 ]; then
+    res=$(state_json "$SERVE_DIR/train-check-$(jq -r --argjson n "$n" '.entries[$n - 2].tree' <<<"$train")") || res='{"state": "success", "description": "bisected"}'
+    ev=$(jq -c '{pr, ticket}' <<<"$e")
+    jq -c --argjson n "$n" --argjson c "$res" --argjson ev "$ev" '.entries |= .[:$n - 1] | .phase = "merging" | .check = $c | .evicted = ((.evicted // []) + [$ev])' <<<"$train" |
+      state_write "$SERVE_DIR/train"
+  else
+    rm -f "$SERVE_DIR/train"
+  fi
+  state_put "$SERVE_DIR/train-culprit-$pr" "$head $t"
+  gh_bound api "repos/$RUN_SLUG/issues/$pr/comments" -f body="senior-mode serve: this pull request breaks the train it was stacked in. The check passes on $RUN_BASE with ${ahead:-nothing} ahead of it and fails once it is added: the combination is red${desc:+ ($desc)}.
+
+It is not merged until a new head passes: its ticket session resumes with this log (fix rounds count with the reviewer's, two at most).
+
+Log of the combination check (tail):
+
+\`\`\`
+${log:-no log was kept}
+\`\`\`" >/dev/null || echo "#$t: could not comment on #$pr" >&2
+  serve_train_fix "$t" "$pr" "$(jq -r .ref <<<"$e")"
+}
+
+# The culprit of a train, pull request $2 of ticket $1 (branch $3): its ticket session resumes with the findings, twice
+# (serve_changes counts the rounds with the reviewer's); then best-of, then a person.
+serve_train_fix() {
+  local t=$1 pr=$2 ref=$3 rounds
+  rounds=$(state_num "$SERVE_DIR/rounds-$t")
+  if [ "$rounds" -ge 2 ] && [[ ! $ref =~ -b[2-9]$ ]]; then
+    serve_bestof "$t" "$pr" || serve_needs_human "$t" "$pr" "it still breaks the train it is stacked in (its combination with the pull requests ahead fails its check) after $rounds fix rounds"
+    return 0
+  fi
+  serve_changes "$t" "$pr" "$ref"
+}
+
+# The head of the pull request $1 when it broke a train and has not changed since (`train-culprit-<pr>`), else nothing.
+serve_culprit_head() {
+  local line
+  line=$(state_get "$SERVE_DIR/train-culprit-$1" '[0-9a-f]+ [0-9]+') || return 0
+  printf '%s\n' "${line%% *}"
+}
+
+# The culprits of the trains, at each poll: one whose head moved, that is closed or that needs a person is forgotten; the others,
+# when their ticket has no session, resume it (serve_train_fix: the next fix round, then needs-human). $1 is the open pull requests.
+serve_train_culprits() {
+  local f pr line head t ref
+  for f in "$SERVE_DIR"/train-culprit-*; do
+    [ -e "$f" ] || continue
+    pr=${f##*-}
+    line=$(state_get "$f" '[0-9a-f]+ [0-9]+') || continue
+    read -r head t <<<"$line"
+    ref=$(jq -r --argjson pr "$pr" --arg h "$head" '[.[] | select(.number == $pr and .head.sha == $h and ([.labels[]?.name] | index("needs-human")) == null)][0].head.ref // empty' <<<"$1")
+    if [ -z "$ref" ]; then
+      rm -f "$f"
+      continue
+    fi
+    serve_busy "$t" || serve_train_fix "$t" "$pr" "$ref"
+  done
 }
 
 # The review of an approved pull request $2 (ticket $1, head $3, branch $4): merged by the integrator pass, unless the base
@@ -772,6 +928,11 @@ serve_merge() {
   fi
   pull=$(gh_retry api "repos/$RUN_SLUG/pulls/$pr") || return 1
   sha=$(jq -r '.head.sha' <<<"$pull")
+  # The pull request that broke its train is not merged on this head: its ticket session fixes it (serve_train_culprits).
+  if [ "$(serve_culprit_head "$pr")" = "$sha" ]; then
+    serve_note "w$pr" "#$t ${RUN_TITLE[$t]:-}: pull request #$pr breaks the train it was stacked in; it merges once a new head passes"
+    return 1
+  fi
   reason=$(run_blocker "$pr" "$sha" "$pull")
   if [[ $reason == "it is behind "* ]]; then
     # github.protection local (ADR 0032): GitHub has no up-to-date rule to report it, run_blocker does.

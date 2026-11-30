@@ -62,7 +62,7 @@ sum=$(cksum <"$units/senior-mode-serve@app.service")
 install "$other" && fail "C: a clone with the same name took the unit"
 grep -q "already serves $repo" "$work/out" || fail "C: the conflict is not said: $(cat "$work/out")"
 [ "$(cksum <"$units/senior-mode-serve@app.service")" = "$sum" ] || fail "C: the unit was rewritten"
-[ -z "$(grep -v show-environment "$SYS_LOG")" ] || fail "C: systemctl changed something on a refused install: $(cat "$SYS_LOG")"
+! grep -qv show-environment "$SYS_LOG" || fail "C: systemctl changed something on a refused install: $(cat "$SYS_LOG")"
 [ -f "$legacy" ] || fail "C: a refused install touched the old unit"
 rm -f "$legacy"
 

@@ -29,6 +29,11 @@ it is doing, and agents start with some of them preloaded (see [Agents](agents.m
 
 - **When.** At the start of every request, and again when a ticket grows during work. A ticket that
   outgrows its size stops, and Claude proposes a split.
+- **Across repositories.** `frame` files a change that crosses repositories as one epic with a `## Contract` section (`Name`,
+  `Version`, `Compatible`, `Remove when`) and tickets in each repository labelled `contract:produce`, `contract:consume` (one per
+  consumer, each saying which version it moves to) and `contract:remove`, blocked produce, then every consume, then remove.
+  `ready` and `status` refuse or flag an epic with a missing key, no remove ticket, a missing edge or a sub-issue in a repository
+  the Project does not serve.
 
 ## `ready`
 

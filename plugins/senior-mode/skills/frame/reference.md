@@ -104,6 +104,28 @@ With `docs/vision.md`, a wave is vision goal, milestone, epic, ticket (spec 325 
 
 No vision file: none of this applies, milestones and tickets are made as above.
 
+### Cross-repo epic
+
+An idea that changes a contract between repositories of the Project (an API field a client reads, an event a worker consumes)
+is one epic and tickets in each repository (spec 329 section 5.1), never one pull request. Its body has a `## Contract` section
+with exactly these keys, each on its own line and not empty:
+
+```
+## Contract
+Name: <the contract>
+Version: <what the new version adds; what keeps working until the removal step>
+Compatible: <who is unaffected while both paths exist>
+Remove when: <the condition for the removal step>
+```
+
+Four roles, one ticket per repository each, created with `senior-mode issue create --repo <owner/name>` and then labelled
+`gh issue edit <n> --repo <owner/name> --add-label contract:<role>`: `contract:produce` (adds the new path, the old one still
+works), one `contract:consume` per consumer (each says in its body which contract version it moves to), and `contract:remove`
+(removes the old path). Each takes `--parent <epic>` and its own `--paths`, the globs of its own repository. Edges, with
+`--blocked-by owner/name#n`, create blockers first: each consume is blocked by every produce,
+each remove is blocked by every consume; no edge goes back to a produce. A repository that is not adopted with the Project cannot hold a ticket: label the epic
+`needs-human` and name it. `ready` and `status` refuse an epic whose shape is wrong (a missing key, no remove, a missing edge).
+
 ## Spikes
 
 An open technical question that blocks a decision becomes a spike ticket, not a guess in a spec:

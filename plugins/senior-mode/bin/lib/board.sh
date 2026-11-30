@@ -527,6 +527,8 @@ READY_QUERY='query($project: ID!, $after: String) { node(id: $project) { ... on 
       ... on ProjectV2ItemFieldTextValue { text field { ... on ProjectV2FieldCommon { name } } } } }
     content { ... on Issue { number repository { nameWithOwner } state body labels(first: 20) { nodes { name } } milestone { title }
       blockedBy(first: 20) { nodes { number state repository { nameWithOwner } } }
+      subIssues(first: 50) { nodes { number state repository { nameWithOwner } labels(first: 10) { nodes { name } }
+        blockedBy(first: 20) { nodes { number repository { nameWithOwner } } } } }
       parent { number labels(first: 20) { nodes { name } } milestone { title description } } } } } } } } }'
 # An issue number is unique per repository, not per Project (#450, spec 329 §2.1): an item of the Project is a ticket of this
 # repository when its issue is in it (an item with no repository, as old fixtures have, is). Needs $slug. `blocker` names a blocking issue: its
@@ -565,6 +567,8 @@ READY_ITEMS=$REPO_DEF$ORPHAN_DEF'def single($f): [.fieldValues.nodes[]? | select
        status: status, priority: single("Priority"), size: single("Size"), severity: single("Severity"),
        agent: (($c.body // "") | test("(^|\n)filed-by: agent[ \t]*(\n|$)")),
        framed: (($c.body // "") | test("(^|\n)framed-by: serve[ \t]*(\n|$)")),
+       subs: [$c.subIssues.nodes[]? | (.repository.nameWithOwner // $slug) as $r | {repo: $r, number, ref: "\($r)#\(.number)", labels: [.labels.nodes[]?.name],
+         blockedBy: [.blockedBy.nodes[]? | "\(.repository.nameWithOwner // $slug)#\(.number)"]}],
        paths: ((text("Paths") // "") | gsub("[\\[\\]\"\u0027]"; "") | [split("[,\\s]+"; null)[] | select(length > 0)])}]'
 ready_items() {
   local file project slug page pages="[]" after="" more=true count=0 err
@@ -585,6 +589,56 @@ ready_items() {
     [ "$count" -lt 20 ] || break
   done
   jq -c --arg slug "$slug" "$READY_ITEMS" <<<"$pages" || die "could not read the Project"
+}
+
+# The shape of a cross-repo epic (spec 329 §5.1, #457). An epic (label `epic`) whose sub-issues are in two repositories or more
+# (`epic_cross`) has a `## Contract` section with the keys Name, Version, Compatible and Remove when, and sub-issues of three roles,
+# the labels contract:produce, contract:consume and contract:remove, linked produce, then every consume, then remove. `epic_problems`
+# says, one string each, what is wrong with it: a missing section or key, no produce or no remove ticket, a consume not blocked by
+# a produce, a remove not blocked by a consume, a produce blocked by either, a sub-issue in a repository outside the served set
+# ($set, product_served's {served, unserved}, null when it was not read; this repository $slug is served). Its input is an item of
+# ready_items. An epic whose tickets are in one repository is an ordinary epic: none of this applies to it.
+# shellcheck disable=SC2016 # a jq program, not shell
+EPIC_SHAPE_DEF='def epic_cross: ([.subs[].repo | ascii_downcase] | unique | length) >= 2;
+  def role($r): [.subs[] | select(.labels | index("contract:\($r)"))];
+  def blocked_by($x): (.blockedBy | map(ascii_downcase)) | index($x.ref | ascii_downcase) != null;
+  def contract_gaps: (.body | split("\n")) as $ls
+    | ([$ls | to_entries[] | select(.value | test("^##[ \\t]+Contract[ \\t]*\\r?$"; "i")) | .key][0]) as $i
+    | if $i == null then ["no ## Contract section"] else
+        ($ls[$i + 1:]) as $rest
+        | ([$rest | to_entries[] | select(.value | test("^#{1,6}[ \\t]")) | .key][0] // ($rest | length)) as $end
+        | [("Name", "Version", "Compatible", "Remove when") as $k
+          | select($rest[:$end] | any(test("^\\s*\($k)\\s*:\\s*\\S"; "i")) | not) | "## Contract lacks the key \($k):"]
+      end;
+  def epic_problems($slug; $set): role("produce") as $p | role("consume") as $c | role("remove") as $r
+    | contract_gaps
+    + (if ($p | length) == 0 then ["no contract:produce ticket"] else [] end)
+    + (if ($r | length) == 0 then ["no contract:remove ticket"] else [] end)
+    + [$c[] as $x | $p[] as $y | select($x | blocked_by($y) | not) | "consume \($x.ref) is not blocked by produce \($y.ref)"]
+    + [$r[] as $x | $c[] as $y | select($x | blocked_by($y) | not) | "remove \($x.ref) is not blocked by consume \($y.ref)"]
+    + [$p[] as $y | ($c[] | {ref, k: "consume"}), ($r[] | {ref, k: "remove"}) | . as $x | select($y | blocked_by($x))
+       | "produce \($y.ref) is blocked by \($x.k) \($x.ref)"]
+    + (if $set == null then [] else
+        [.subs | group_by(.repo | ascii_downcase)[] | .[0] as $s | ($s.repo | ascii_downcase) as $k
+          | select($k != ($slug | ascii_downcase) and ($set.served | map(ascii_downcase) | index($k) | not))
+          | "sub-issue \($s.ref) is in \($s.repo), which is not served (\([$set.unserved[] | select(.repository | ascii_downcase == $k) | .reason][0] // "not on the Project, or left out by serve.include or serve.exclude"))"]
+      end);'
+# The shape of each open cross-repo epic of $1 (ready_items), as a JSON array of {number, problems, waiting}: `waiting` is true
+# when a sub-issue is outside the served set, which only a human can settle. The served set is read once, and only when an epic
+# spans repositories; when GitHub does not answer, the repositories are not checked.
+epic_shapes() {
+  local cross set=null
+  cross=$(jq -c "$EPIC_SHAPE_DEF"'[.[] | select(.open and (.labels | index("epic")) and epic_cross)]' <<<"$1") || return 1
+  [ "$cross" != "[]" ] || {
+    echo '[]'
+    return 0
+  }
+  set=$(product_served) || {
+    echo "senior-mode: the served set was not read; the repositories of the cross-repo epics are not checked" >&2
+    set=null
+  }
+  jq -c --arg slug "$(repo_slug)" --argjson set "$set" "$EPIC_SHAPE_DEF"'[.[] | {number, problems: epic_problems($slug; $set)}
+    | . + {waiting: (.problems | any(contains(", which is not served (")))}]' <<<"$cross"
 }
 
 # The open issues of the repository that are not on the Project of the config (#687): "Auto-add to project" cannot be
@@ -1019,7 +1073,7 @@ ready_optin_add() {
 # it skipped, by reason; with no candidate, "no candidate: <reason>" with the counts.
 ready() {
   local pr="" touched="" dry=false slug info items zones hier nums="null" it n why considered=0 made=0 held=0 skipped line
-  local optin=false add_m="[]" add_t="[]" cur="" named uig bad inter=0
+  local optin=false add_m="[]" add_t="[]" cur="" named uig bad inter=0 shapes shape
   while [ $# -gt 0 ]; do
     case $1 in
       --pr)
@@ -1088,9 +1142,12 @@ ready() {
   zones=$(ready_zones) || exit 1
   hier=$(config_get hierarchy) || exit 1
   uig=$(ui_globs)
+  shapes=$(epic_shapes "$(jq -c '[.[] | select(.status == "Backlog")]' <<<"$items")") || exit 1
   while IFS= read -r it; do
     n=$(jq -r '.number' <<<"$it")
     why=$(ready_missing "$it" "$zones" "$hier" | jq -r 'join(", ")')
+    shape=$(jq -r --argjson n "$n" '[.[] | select(.number == $n) | .problems[]] | join("; ")' <<<"$shapes")
+    [ -z "$shape" ] || why+="${why:+, }$shape"
     considered=$((considered + 1))
     bad=$(ready_unwritable "$it" | paste -sd, - | sed 's/,/, /g')
     if [ -n "$bad" ]; then

@@ -401,6 +401,49 @@
         }
       }
     },
+    "hooks": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Event hooks (spec 330 §3): scripts or URLs that the daemon calls on the events of hook-event.v1.json. A hook is code on the agent machine: it is read from the base branch, and `config validate` also reads the names, the events, the path of a `run` hook and the secrets (spec 330 §2.3).",
+      "properties": {
+        "timeout": { "type": "integer", "minimum": 1, "description": "Seconds a hook may run (default 30); a hook's own `timeout` replaces it." },
+        "maxConcurrent": { "type": "integer", "minimum": 1, "description": "Hooks that run at once." },
+        "maxAge": { "type": "integer", "minimum": 1, "description": "Seconds after which an undelivered event is dropped." },
+        "env": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Names of the environment variables passed to the scripts, never their values." },
+        "enable": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9-]+$" }, "description": "Names of the `run` hooks of a layer above the repository (plugin profile, organization) that this repository lets run." },
+        "on": {
+          "type": "array",
+          "description": "The hooks, in order. Each has a `name` and one or more `event`, and exactly one of `run` and `url`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "event"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "Unique in the list." },
+              "event": { "type": ["string", "array"], "items": { "type": "string" }, "description": "One event or a list of them: ticket.starting, ticket.started, pr.opened, review.finished, pr.merging, pr.merged, needs-human, daemon.alert, release.published. No wildcard." },
+              "run": { "type": "string", "minLength": 1, "description": "A script under .claude/senior-mode/hooks/, no `..`, no symlink." },
+              "url": { "type": "string", "pattern": "^(https://[^\\s]+|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/][^\\s]*)?)$", "description": "An https URL that gets a POST (http only for localhost)." },
+              "block": { "type": "boolean", "description": "Hold or refuse the action by the exit code of the hook. Only on ticket.starting and pr.merging, and only with `run`." },
+              "timeout": { "type": "integer", "minimum": 1, "description": "Seconds, instead of hooks.timeout." },
+              "onError": { "enum": ["block", "ignore"], "description": "What an error or a timeout of a blocking hook does (default block; ignore for a non-blocking hook)." },
+              "version": { "type": "integer", "enum": [1], "description": "The payload version (default 1)." },
+              "secretEnv": { "type": "string", "minLength": 1, "description": "The name of the environment variable that signs the body of a `url` hook, never the secret itself." },
+              "when": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "The filter on the ticket: dimensions are ANDed, the values of one are ORed. An event with no ticket ignores it.",
+                "properties": {
+                  "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                  "labels": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+                  "sizes": { "type": "array", "items": { "type": "string", "enum": ["S", "M", "L"] } },
+                  "types": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "roles": {
       "type": "object",
       "description": "Custom roles, by name (`[a-z0-9-]+`, never a built-in agent): a reviewer that reads the pull request or a step in the ticket's pipeline, selected by `when` or `always` (spec 330 §4). `config validate` also reads the agent file and the name, the trigger and a reviewer's tools.",

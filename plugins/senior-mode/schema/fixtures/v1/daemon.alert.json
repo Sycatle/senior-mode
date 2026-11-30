@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "event": "daemon.alert",
+  "id": "evt_835b0f1ef3b4bfa5",
+  "time": "2026-11-23T10:00:00Z",
+  "repo": "acme/shop",
+  "daemon": {
+    "worker": "host-1",
+    "plugin": "1.5.0"
+  },
+  "data": {
+    "kind": "breaker",
+    "message": "3 failures in a row"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "event": "release.published",
+  "id": "evt_f995ccb2ac9e3271",
+  "time": "2026-11-23T10:00:00Z",
+  "repo": "acme/shop",
+  "daemon": {
+    "worker": "host-1",
+    "plugin": "1.5.0"
+  },
+  "data": {
+    "version": "1.5.0",
+    "tag": "v1.5.0",
+    "url": "https://github.com/acme/shop/releases/tag/v1.5.0"
+  }
+}

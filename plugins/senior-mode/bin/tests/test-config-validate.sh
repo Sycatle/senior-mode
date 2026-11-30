@@ -134,5 +134,97 @@ grep -q '^error: nobodyknowsthis: unknown key$' "$work/out" || fail "the unknown
 config '{"minVersion":"latest"}'
 run config validate && fail "a minVersion that is not a version passes"
 
+# Event hooks (#746, spec 330 §3.1 and §2.3): the key is in the schema and the defaults, a valid set passes and what the
+# schema cannot say fails naming the hook.
+mkdir -p "$repo/.claude/senior-mode/hooks" "$work/outside"
+printf '#!/bin/sh\n' >"$repo/.claude/senior-mode/hooks/slack.sh"
+printf '#!/bin/sh\n' >"$work/outside/evil.sh"
+ln -s "$work/outside/evil.sh" "$repo/.claude/senior-mode/hooks/evil.sh"
+ln -s "$work/outside" "$repo/.claude/senior-mode/hooks/dir"
+hooks() { config "{\"hooks\": $1}"; }
+H_SLACK='{"name":"slack","event":["needs-human","release.published"],"run":".claude/senior-mode/hooks/slack.sh"}'
+hooks "{\"timeout\":30,\"maxConcurrent\":4,\"maxAge\":3600,\"env\":[\"SLACK_WEBHOOK_URL\"],\"enable\":[\"slack\"],\"on\":[$H_SLACK,
+  {\"name\":\"freeze\",\"event\":\"pr.merging\",\"run\":\".claude/senior-mode/hooks/freeze.sh\",\"block\":true,\"timeout\":10,\"onError\":\"ignore\"},
+  {\"name\":\"audit\",\"event\":\"pr.merged\",\"url\":\"https://hooks.example.com/sm\",\"secretEnv\":\"AUDIT_SECRET\",\"version\":1,\"when\":{\"sizes\":[\"M\",\"L\"],\"labels\":[\"ui\"]}},
+  {\"name\":\"local\",\"event\":\"daemon.alert\",\"url\":\"http://localhost:8080/sm\"}]}"
+run config validate || fail "valid hooks are refused: $(cat "$work/out")"
+[ ! -s "$work/out" ] || fail "valid hooks print something: $(cat "$work/out")"
+config '{}'
+run config validate || fail "no hooks key: validate fails: $(cat "$work/out")"
+[ "$(jq -c '.hooks | keys' <<<"$defaults")" = '["enable","env","maxAge","maxConcurrent","on","timeout"]' ] || fail "DEFAULTS hooks: $(jq -c .hooks <<<"$defaults")"
+
+# A misspelt key of a hook names the closest one, with its place in the list.
+hooks '{"on":[{"name":"slack","evnet":"needs-human","run":".claude/senior-mode/hooks/slack.sh"}]}'
+run config validate && fail "a misspelt hook key passes"
+grep -q '^error: hooks.on\[0\].evnet: unknown key, did you mean event$' "$work/out" || fail "hook key typo: $(cat "$work/out")"
+hooks '{"timoeut":3,"on":[]}'
+run config validate && fail "a misspelt hooks key passes"
+grep -q '^error: hooks.timoeut: unknown key, did you mean timeout$' "$work/out" || fail "hooks key typo: $(cat "$work/out")"
+
+# Two hooks with one name.
+hooks "{\"on\":[$H_SLACK,{\"name\":\"slack\",\"event\":\"pr.merged\",\"url\":\"https://example.com/x\"}]}"
+run config validate && fail "two hooks with one name pass"
+grep -q '^error: hooks.on\[1\]: hook slack: the name is already used by hooks.on\[0\]$' "$work/out" || fail "duplicate name: $(cat "$work/out")"
+hooks '{"on":[{"name":"Slack Out","event":"pr.merged","url":"https://example.com/x"}]}'
+run config validate && fail "a name outside [a-z0-9-]+ passes"
+grep -q '^error: hooks.on\[0\].name: "Slack Out" does not match' "$work/out" || fail "name pattern: $(cat "$work/out")"
+
+# block: only on a blocking event, and only with run.
+hooks '{"on":[{"name":"late","event":"pr.merged","run":".claude/senior-mode/hooks/slack.sh","block":true}]}'
+run config validate && fail "block on pr.merged passes"
+grep -q '^error: hooks.on\[0\]: hook late: block is only for ticket.starting and pr.merging, not pr.merged$' "$work/out" || fail "block on a non-blocking event: $(cat "$work/out")"
+hooks '{"on":[{"name":"mixed","event":["pr.merging","pr.merged"],"run":".claude/senior-mode/hooks/slack.sh","block":true}]}'
+run config validate && fail "block on a list with a non-blocking event passes"
+grep -q 'hook mixed: block is only for ticket.starting and pr.merging, not pr.merged' "$work/out" || fail "block on a mixed list: $(cat "$work/out")"
+hooks '{"on":[{"name":"gate","event":"pr.merging","url":"https://example.com/x","block":true}]}'
+run config validate && fail "a blocking url hook passes"
+grep -q '^error: hooks.on\[0\]: hook gate: block needs run, not url$' "$work/out" || fail "blocking url: $(cat "$work/out")"
+hooks '{"on":[{"name":"ok","event":["ticket.starting","pr.merging"],"run":".claude/senior-mode/hooks/slack.sh","block":true},{"name":"off","event":"pr.merged","run":".claude/senior-mode/hooks/slack.sh","block":false}]}'
+run config validate || fail "block on blocking events, block false elsewhere: $(cat "$work/out")"
+
+# Exactly one of run and url; a known event.
+hooks '{"on":[{"name":"both","event":"pr.merged","run":".claude/senior-mode/hooks/slack.sh","url":"https://example.com/x"},{"name":"none","event":"pr.merged"}]}'
+run config validate && fail "run with url, or neither, passes"
+grep -q 'hook both: exactly one of run and url' "$work/out" || fail "run and url: $(cat "$work/out")"
+grep -q 'hook none: exactly one of run and url' "$work/out" || fail "neither run nor url: $(cat "$work/out")"
+hooks '{"on":[{"name":"typo","event":"pr.merge","url":"https://example.com/x"},{"name":"wild","event":"*","url":"https://example.com/x"}]}'
+run config validate && fail "an unknown event passes"
+grep -q 'hook typo: unknown event "pr.merge"' "$work/out" || fail "unknown event: $(cat "$work/out")"
+grep -q 'hook wild: unknown event "\*"' "$work/out" || fail "a wildcard event: $(cat "$work/out")"
+
+# A run path stays under .claude/senior-mode/hooks/: no .., no absolute path, no symlink out.
+for bad in '.claude/senior-mode/hooks/../../evil.sh' '../outside.sh' '/usr/bin/env' 'scripts/hook.sh' '.claude/senior-mode/hooks/a b.sh'; do
+  hooks "{\"on\":[{\"name\":\"esc\",\"event\":\"pr.merged\",\"run\":\"$bad\"}]}"
+  run config validate && fail "the run path $bad passes"
+  grep -q '^error: hooks.on\[0\].run: hook esc: .* is not a path under .claude/senior-mode/hooks/' "$work/out" || fail "run path $bad: $(cat "$work/out")"
+done
+hooks '{"on":[{"name":"link","event":"pr.merged","run":".claude/senior-mode/hooks/evil.sh"}]}'
+run config validate && fail "a run path that is a symlink passes"
+grep -q '^error: hooks.on\[0\].run: hook link: .*evil.sh goes through a symlink' "$work/out" || fail "symlink: $(cat "$work/out")"
+hooks '{"on":[{"name":"dirlink","event":"pr.merged","run":".claude/senior-mode/hooks/dir/evil.sh"}]}'
+run config validate && fail "a run path through a symlinked directory passes"
+grep -q 'hook dirlink: .*dir/evil.sh goes through a symlink' "$work/out" || fail "symlinked directory: $(cat "$work/out")"
+
+# A url is https, or http for localhost.
+hooks '{"on":[{"name":"plain","event":"pr.merged","url":"http://hooks.example.com/sm"},{"name":"ftp","event":"pr.merged","url":"ftp://x"}]}'
+run config validate && fail "a plain http url passes"
+grep -q '^error: hooks.on\[0\].url: "http://hooks.example.com/sm" does not match' "$work/out" || fail "plain http: $(cat "$work/out")"
+grep -q '^error: hooks.on\[1\].url: "ftp://x" does not match' "$work/out" || fail "ftp: $(cat "$work/out")"
+
+# A secret is named by variable, never written: a literal that looks like one is refused, and its value is not printed.
+tok="ghp_$(printf 'a1B2%.0s' 1 2 3 4 5 6 7 8 9)"
+hooks "{\"env\":[\"$tok\"],\"on\":[{\"name\":\"sec\",\"event\":\"pr.merged\",\"url\":\"https://example.com/x\",\"secretEnv\":\"$tok\"}]}"
+run config validate && fail "a secret literal in secretEnv passes"
+grep -q '^error: hooks.on\[0\].secretEnv: hook sec: looks like a GitHub token' "$work/out" || fail "secret literal: $(cat "$work/out")"
+grep -q '^error: hooks.env\[0\]: looks like a GitHub token' "$work/out" || fail "secret literal in env: $(cat "$work/out")"
+grep -q "$tok" "$work/out" "$work/err" && fail "the secret is printed"
+hooks '{"on":[{"name":"cred","event":"pr.merged","url":"https://bot:hunter2x@hooks.example.com/sm"}]}'
+run config validate && fail "a url with credentials passes"
+grep -q '^error: hooks.on\[0\].url: hook cred: looks like a credentialed URL' "$work/out" || fail "credentialed url: $(cat "$work/out")"
+grep -q 'hunter2x' "$work/out" && fail "the password of a url is printed"
+hooks '{"on":[{"name":"low","event":"pr.merged","url":"https://example.com/x","secretEnv":"not a name"}]}'
+run config validate && fail "secretEnv that is not a variable name passes"
+grep -q '^error: hooks.on\[0\].secretEnv: hook low: must be the name of an environment variable' "$work/out" || fail "secretEnv name: $(cat "$work/out")"
+
 [ "$failures" -eq 0 ] && echo "config validate: all cases pass"
 exit "$failures"

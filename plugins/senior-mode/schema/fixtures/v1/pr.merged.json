@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "event": "pr.merged",
+  "id": "evt_31ddee11f3ada667",
+  "time": "2026-11-23T10:00:00Z",
+  "repo": "acme/shop",
+  "daemon": {
+    "worker": "host-1",
+    "plugin": "1.5.0"
+  },
+  "ticket": {
+    "number": 12,
+    "title": "Add the export",
+    "size": "M",
+    "type": "feature",
+    "milestone": "v1.5",
+    "labels": [
+      "ui",
+      "backend"
+    ],
+    "paths": [
+      "src/export.ts"
+    ],
+    "url": "https://github.com/acme/shop/issues/12",
+    "external": false
+  },
+  "pr": {
+    "number": 40,
+    "url": "https://github.com/acme/shop/pull/40",
+    "head": "9c1f2b7a3d4e5f60718293a4b5c6d7e8f9012345",
+    "base": "main",
+    "external": false
+  },
+  "data": {
+    "method": "rebase",
+    "sha": "abc123def456"
+  }
+}

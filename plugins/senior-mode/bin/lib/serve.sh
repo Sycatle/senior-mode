@@ -46,10 +46,10 @@ serve_poll() {
     echo "serve: not launching: $SERVE_HELD"
   fi
   serve_band
-  # A hold on gh or Claude auth stops everything but the reading of the sessions that ended: no recovery, no merge, no
-  # launch. Any other hold stops the launches only; the green pull requests still merge, except while the base branch is red
+  # A hold on gh or Claude auth, or a config that is not JSON with none kept (#444), stops everything but the reading of the
+  # sessions that ended: no recovery, no merge, no launch. Any other hold stops the launches only; the green pull requests still merge, except while the base branch is red
   # (a revert pull request apart: serve_merge).
-  if [ -s "$SERVE_DIR/held" ] && serve_held_auth; then
+  if { [ -s "$SERVE_DIR/held" ] && serve_held_auth; } || SENIOR_MODE_CONFIG_SOURCE=base config_unusable >/dev/null; then
     serve_report
     return 0
   fi
@@ -249,9 +249,10 @@ serve_loop() {
   local SERVE_BREAKER_MAX SERVE_BACKOFF_BASE SERVE_BACKOFF_MAX SERVE_MIN_DISK SERVE_MAX_WT SERVE_STARTUP SERVE_UNKNOWN_MAX SERVE_UNKNOWN_CAP SERVE_PENDING_HOURS GH_CALL_TIMEOUT GH_DOWN_FILE
   local SERVE_HELD="" SERVE_GUARDS="" SERVE_WAIT="" SERVE_LEASE_BLOCK=""
   local -A SERVE_TIMEOUT=() SERVE_STUCK=()
+  local cfg
   run_prepare serve
   # ADR 0018: under serve everything green merges, unless the repository sets autonomy.merge itself.
-  jq -e '(.autonomy // {}) | has("merge")' "$(config_file)" >/dev/null || RUN_MERGE=true
+  { cfg=$(config_file 2>/dev/null) && jq -e '(.autonomy // {}) | has("merge")' "$cfg"; } >/dev/null 2>&1 || RUN_MERGE=true
   interval=$(serve_int serve.interval 1)
   serve_lease_check "$interval"
   SERVE_GRACE=$(serve_int serve.grace 0)

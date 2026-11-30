@@ -13,11 +13,15 @@ failures=0
 fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
 
 set -e
-for m in common config models roles org workflow state serve serve-launch serve-config; do . "$LIB/$m.sh"; done
+for m in common config models roles org workflow state guard serve serve-launch serve-hold serve-config; do . "$LIB/$m.sh"; done
 set +e
 # shellcheck disable=SC1091
 . "$LIB/status.d/serveconfig.sh"
 
+# The alerts serve sends (notify, #444): one line per call, "<event> <reason>".
+notify() { printf '%s %s\n' "$1" "$3" >>"$work/alerts"; }
+RUN_SLUG=acme/app
+project_post_update() { :; }
 repo=$work/repo
 mkdir -p "$repo/.claude"
 cd "$repo" || exit 1
@@ -82,17 +86,100 @@ bash -c 'exec -a senior-mode-serve-stub sleep 60' &
 printf '%s\n' "$!" >"$SERVE_DIR/serve.pid"
 sleep 0.2
 res=$(status_section_serveconfig_json)
-[ "$(jq -c .serveConfig <<<"$res")" = '{"differs":false,"keys":[]}' ] || fail "status: differs with nothing changed: $res"
+[ "$(jq -c .serveConfig <<<"$res")" = '{"differs":false,"keys":[],"invalid":false,"lastValid":null}' ] || fail "status: differs with nothing changed: $res"
 setcfg '{"autonomy": {"parallel": 3, "maxConsecutiveFailures": 6}, "serve": {"interval": 20}}' later
 res=$(status_section_serveconfig_json)
-[ "$(jq -c .serveConfig <<<"$res")" = '{"differs":true,"keys":["autonomy.parallel","serve.interval"]}' ] || fail "status: $res"
+[ "$(jq -c .serveConfig <<<"$res")" = '{"differs":true,"keys":["autonomy.parallel","serve.interval"],"invalid":false,"lastValid":null}' ] || fail "status: $res"
 
-# An invalid config: the settings stand, nothing is said as reloaded, status says nothing.
+[ ! -e "$work/alerts" ] || fail "valid config: an alert was sent: $(cat "$work/alerts")"
+snap=$common/senior-mode/config.valid.json
+[ "$(jq -r .commit "$snap")" = "$(git rev-parse HEAD)" ] || fail "valid: the snapshot is not of the base commit: $(cat "$snap")"
+res=$(status_section_serveconfig_json 2>/dev/null)
+jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res" | grep -q '^config:' && fail "status: a config line on a valid config: $res"
+
+# #444, an invalid config merged into the base: the settings stand, nothing is said as reloaded, one alert names the key and
+# the error however many polls follow, the snapshot keeps the commit of the last valid config, and status says so.
+valid=$(git rev-parse HEAD)
 setcfg '{"autonomy": {"parallel": "many"}}' invalid
-serve_step_05_config_reload >"$work/out" 2>&1
+for _ in 1 2 3; do
+  serve_step_05_config_reload >"$work/out" 2>&1 || fail "invalid: the step failed"
+done
 grep -q 'config reloaded' "$work/out" && fail "invalid: reloaded: $(cat "$work/out")"
 [ "$SERVE_PARALLEL" = 2 ] && [ "$RUN_MAXFAIL" = 6 ] || fail "invalid: the settings moved: $SERVE_PARALLEL $RUN_MAXFAIL"
+[ "$(wc -l <"$work/alerts")" -eq 1 ] || fail "invalid: not exactly one alert after 3 polls: $(cat "$work/alerts")"
+grep -q '^config .*autonomy.parallel' "$work/alerts" || fail "invalid: the alert does not name the key: $(cat "$work/alerts")"
+grep -q '^config .*autonomy.parallel.*\(integer\|type\|number\|many\)' "$work/alerts" || fail "invalid: the alert does not name the error: $(cat "$work/alerts")"
+[ "$(jq -r .commit "$snap")" = "$valid" ] || fail "invalid: the snapshot moved from $valid: $(cat "$snap")"
+[ "$(jq -r .config.autonomy.parallel "$snap")" = 3 ] || fail "invalid: the snapshot is not the last valid config: $(cat "$snap")"
 res=$(status_section_serveconfig_json 2>/dev/null)
 [ "$(jq -c .serveConfig.differs <<<"$res")" = false ] || fail "status: differs on an invalid config: $res"
+[ "$(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")" = "config: last valid ${valid:0:7}" ] || fail "status: the line is $(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")"
+
+# The fix merged: the next poll uses the new config and sends one `recovered` alert, once.
+setcfg '{"autonomy": {"parallel": 5, "maxConsecutiveFailures": 6}, "serve": {"interval": 20}}' fixed
+for _ in 1 2; do
+  serve_step_05_config_reload >"$work/out" 2>&1
+done
+[ "$SERVE_PARALLEL" = 5 ] || fail "fixed: the new config is not in use: $SERVE_PARALLEL"
+[ "$(grep -c '^recovered ' "$work/alerts")" -eq 1 ] && [ "$(wc -l <"$work/alerts")" -eq 2 ] || fail "fixed: not exactly one recovered alert: $(cat "$work/alerts")"
+[ "$(jq -r .commit "$snap")" = "$(git rev-parse HEAD)" ] || fail "fixed: the snapshot is not the new commit: $(cat "$snap")"
+res=$(status_section_serveconfig_json 2>/dev/null)
+[ "$(jq -c '[.serveConfig.invalid, .serveConfig.lastValid]' <<<"$res")" = '[false,null]' ] || fail "fixed: status still says invalid: $res"
+
+# Invalid again with an empty serve dir (no snapshot, no alert state): serve runs on the plugin defaults, says so once, never exits.
+: >"$work/alerts"
+rm -f "$snap" "$common"/senior-mode/config.cache.json "$common"/senior-mode/config.invalid "$SERVE_DIR/config.alerted"
+setcfg '{"autonomy": {"parallel": "many"}, "serve": {"interval": 7}}' invalid-again
+for _ in 1 2 3; do
+  (serve_step_05_config_reload) >"$work/out" 2>&1 || fail "no snapshot: the step failed ($?)"
+done
+[ "$(wc -l <"$work/alerts")" -eq 1 ] || fail "no snapshot: not exactly one alert: $(cat "$work/alerts")"
+grep -q '^config .*autonomy.parallel' "$work/alerts" || fail "no snapshot: the alert does not name the key: $(cat "$work/alerts")"
+[ "$(config_get autonomy.parallel)" = 3 ] && [ "$(config_get serve.interval)" = 60 ] || fail "no snapshot: not the plugin defaults: $(config_get autonomy.parallel) $(config_get serve.interval)"
+grep -c 'plugin defaults' "$work/out" | grep -qx 0 || fail "no snapshot: said again after the first poll: $(cat "$work/out")"
+rm -f "$common"/senior-mode/config.cache.json "$common"/senior-mode/config.invalid
+config_effective 2>&1 >/dev/null | grep -q 'plugin defaults' || fail "no snapshot: the log does not say it runs on the defaults"
+res=$(status_section_serveconfig_json 2>/dev/null)
+[ "$(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")" = "config: invalid, running on the plugin defaults" ] || fail "no snapshot: status says $(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")"
+
+# #444, the plugin defaults never drop the repository's guards. A config that parses but is invalid, with no snapshot: the effective
+# config is the defaults plus the guard lists of every layer that parses (repository and local), an entry that is not a string
+# dropped on its own, never the whole list.
+nosnap() { rm -f "$snap" "$common"/senior-mode/config.cache.json "$common"/senior-mode/config.invalid "$common"/senior-mode/config.unusable "$SERVE_DIR/config.alerted" "$SERVE_DIR/held"; : >"$work/alerts"; }
+nosnap
+setcfg '{"autonomy": {"parallel": "many"}, "protected": ["auth/**", 3, null, ["x"], ""], "secrets": ["*.pem", {"a": 1}], "envGuard": {"forbidden": ["AWS_*", 5]}}' guards
+printf '{"protected": ["local/**"]}\n' >"$repo/.claude/senior-mode.local.json"
+serve_step_05_config_reload >"$work/out" 2>&1
+[ "$(config_get autonomy.parallel)" = 3 ] || fail "guards: not the plugin defaults: $(config_get autonomy.parallel)"
+[ "$(config_get protected)" = '["auth/**","local/**"]' ] || fail "guards: protected is $(config_get protected)"
+[ "$(protected_match "$(config_get protected)" <<<"auth/session.ts")" = auth/session.ts ] || fail "guards: the glob of the repository is not enforced by the check of the zones"
+[ "$(config_get secrets)" = '["*.pem"]' ] || fail "guards: secrets is $(config_get secrets)"
+[ "$(config_get envGuard.forbidden)" = '["AWS_*"]' ] || fail "guards: envGuard.forbidden is $(config_get envGuard.forbidden)"
+[ "$(config_get process.profile)" = strict ] || fail "guards: the process is not strict: $(config_get process.profile)"
+config_unusable >/dev/null && fail "guards: a config that parses is unusable"
+[ ! -s "$SERVE_DIR/held" ] || fail "guards: serve holds on a config that parses: $(cat "$SERVE_DIR/held")"
+
+# A layer that is not JSON, with no snapshot: the guards are unknown. serve holds with cause config (one alert, said once, the
+# daemon stays up), whatever the step does again; the hold is lifted once the config parses.
+nosnap
+printf '{ not json\n' >.claude/senior-mode.json && git add .claude/senior-mode.json && git commit -qm "garbage"
+serve_step_05_config_reload >"$work/out" 2>&1 || fail "unparseable: the step failed"
+[ "$(serve_held cause)" = config ] || fail "unparseable: no config hold: $(cat "$SERVE_DIR/held" 2>&1)"
+[ "$(grep -c 'holding all launches' "$work/out")" -eq 1 ] || fail "unparseable: the hold is not said once: $(cat "$work/out")"
+config_unusable | grep -q 'repository layer.*not a JSON object' || fail "unparseable: no reason: $(config_unusable)"
+for _ in 1 2; do serve_step_05_config_reload >"$work/out" 2>&1; done
+grep -q 'holding all launches' "$work/out" && fail "unparseable: the hold is said again: $(cat "$work/out")"
+[ "$(grep -c '^config ' "$work/alerts")" -eq 1 ] && [ "$(wc -l <"$work/alerts")" -eq 1 ] || fail "unparseable: not exactly one alert: $(cat "$work/alerts")"
+[ "$(config_get protected)" = '["local/**"]' ] || fail "unparseable: the guards of the layers that parse are lost: $(config_get protected)"
+serve_probe config >/dev/null && fail "unparseable: the probe of the hold is green"
+res=$(status_section_serveconfig_json 2>/dev/null)
+[ "$(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")" = "config: invalid, running on the plugin defaults" ] || fail "unparseable: status says $(jq -r "$STATUS_SECTION_SERVECONFIG_TEXT_JQ" <<<"$res")"
+setcfg '{"autonomy": {"parallel": "many"}, "protected": ["auth/**"]}' parses-again
+serve_step_05_config_reload >"$work/out" 2>&1
+[ ! -s "$SERVE_DIR/held" ] || fail "unparseable: the hold stands once the config parses: $(cat "$SERVE_DIR/held")"
+setcfg '{"autonomy": {"parallel": 5}}' valid-again
+serve_step_05_config_reload >"$work/out" 2>&1
+[ "$(grep -c '^recovered ' "$work/alerts")" -eq 1 ] || fail "unparseable: not one recovered alert: $(cat "$work/alerts")"
+rm -f "$repo/.claude/senior-mode.local.json"
 
 [ "$failures" -eq 0 ] && echo "ok: serve config" || exit 1

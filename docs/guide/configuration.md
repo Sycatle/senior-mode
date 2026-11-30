@@ -308,7 +308,7 @@ layers, highest first:
 the **base branch** (`origin/HEAD`), never from a pull request's head or the working tree
 (`SENIOR_MODE_CONFIG_SOURCE=base` does the same by hand). The result is checked first: an invalid one (an unknown
 key, an unknown profile, a lift without its ADR) leaves the **last valid** config in force, says so once on
-stderr, and says when a valid one returns. The last valid one is kept in `<git common dir>/senior-mode/`.
+stderr, and says when a valid one returns. The last valid one is kept in `<git common dir>/senior-mode/`; with none yet (first start) the plugin defaults and the strict profile stand, plus the guard lists of the config (`protected`, `secrets`, `envGuard.forbidden`) that parse: a repository's guards are never dropped by a fault elsewhere in its config, and an entry that is not a string is dropped alone. A layer that is not JSON at all leaves the guards unknown: `serve` holds every session and merge (cause `config`) and `run` refuses until the config parses.
 
 ### Overrides
 

@@ -13,7 +13,8 @@ serve_hold_set() {
   [ "$kind" = cheap ] || next=$((now + 300))
   state_update serve_hold_write "$cause" "$detail" "$now" "$kind" "$next" || return 0
   echo "serve: holding all launches, environment problem ($cause): $detail; probing again, or senior-mode serve --resume" >&2
-  notify environment "" "serve holds all launches, environment problem ($cause): $detail"
+  # The hold of cause config is announced by the `config` alert of serve_config_watch.
+  [ "$cause" = config ] || notify environment "" "serve holds all launches, environment problem ($cause): $detail"
   project_post_update "senior-mode serve holds all launches: environment problem ($cause): $detail. It resumes by itself once the probe is green." AT_RISK >/dev/null 2>&1 ||
     echo "serve: could not post the hold as a Project status update" >&2
 }
@@ -141,7 +142,8 @@ serve_probe_deps() {
 
 # Is the environment healthy for the cause $1? Prints the diagnosis and returns 1 when it is not. disk: room again;
 # gh-auth: gh answers; claude-auth: `claude auth status`, else a one-word haiku session answers; deps: the install
-# command of the base branch passes; main-red: senior-mode/ci is not red on the base head.
+# command of the base branch passes; main-red: senior-mode/ci is not red on the base head; config: the config parses again (or a
+# valid one was kept).
 serve_probe() {
   local out
   case $1 in
@@ -160,6 +162,11 @@ serve_probe() {
       ;;
     deps) serve_probe_deps ;;
     worktrees) serve_probe_worktrees ;;
+    config)
+      out=$(SENIOR_MODE_CONFIG_SOURCE=base config_unusable) || return 0
+      echo "$out"
+      return 1
+      ;;
     main-red) serve_probe_main ;;
     *) serve_probe_disk && serve_probe gh-auth ;;
   esac

@@ -33,6 +33,7 @@ serve_reset() {
 serve_patterns() {
   case $1 in
     limit) echo 'limit reached|hit your( [a-z-]+)? limit|usage limit' ;;
+    config) echo "$MODELS_REJECT_RE" ;;
     disk) echo 'ENOSPC|no space left on device|disk quota exceeded' ;;
     gh-auth) echo 'gh auth login|HTTP 401|bad credentials|not logged in to (any )?github' ;;
     claude-auth) echo 'invalid api key|please run /login|oauth token[^.]*expired|authentication_error|invalid bearer token|API Error: 401|credit balance is too low' ;;
@@ -137,7 +138,8 @@ serve_give_back() {
 # Prints `class|cause|why`: `environment` (the machine, not the ticket: disk, gh or Claude auth, dependencies, main red;
 # hold every launch), `transient` (network, API 5xx, memory, a startup error: resume on the same model with a backoff,
 # nothing counted; the cause is `startup` for a session that died at once), `api-error` (the log ends on an API error
-# that no pattern names: one relaunch, serve_api_error) or `ticket` (anything else: the retry, escalation and
+# that no pattern names: one relaunch, serve_api_error), `config` (the CLI rejects the model of the session's row, #762:
+# serve_model_rejected) or `ticket` (anything else: the retry, escalation and
 # needs-human path). The session's own verdict (`delivered`, `outgrown`, `failed`) is a ticket's, but
 # for `failed: environment:`, which is the session saying that the machine is the problem; a session that left no
 # verdict and exited 0 is a ticket's too; a session that left no exit code (`gone`, #819) is read by its output like a
@@ -176,6 +178,10 @@ serve_classify() {
       tail -c 8000 "$RUN_DIR/$n-${RUN_MODEL[$n]}.json" 2>/dev/null
       tail -c 8000 "$RUN_DIR/$n-${RUN_MODEL[$n]}.log" 2>/dev/null
     } || true)
+  fi
+  if [ -z "$cause" ] && grep -qiE "$(serve_patterns config)" <<<"$text"; then
+    echo "config||$(grep -iE "$(serve_patterns config)" <<<"$text" | head -n 1 | cut -c1-200)"
+    return 0
   fi
   for c in disk gh-auth claude-auth deps main-red; do
     re=$(serve_patterns "$c")
@@ -236,6 +242,10 @@ serve_end() {
       serve_api_error "$n" "$why"
       return 0
       ;;
+    config)
+      serve_model_rejected "$n" "$why"
+      return 0
+      ;;
     readonly) serve_readonly_end "$n" "$why" && return 0 ;;
   esac
   serve_settled "$n"
@@ -262,6 +272,7 @@ serve_vanished() {
     environment) serve_environment "$n" "$cause" "#$n: ${why:-the session ended on an environment problem}" ;;
     transient) serve_transient "$n" "$cause" "$why" ;;
     api-error) serve_api_error "$n" "$why" ;;
+    config) serve_model_rejected "$n" "$why" ;;
     readonly) serve_readonly_end "$n" "$why" ;;
     *) return 1 ;;
   esac
@@ -320,6 +331,7 @@ serve_settled() {
   rm -f "$SERVE_DIR/$n.interrupted" "$SERVE_DIR/$n.resuming" "$SERVE_DIR/$n.resumefail" "$SERVE_DIR/$n.relaunch" \
     "$SERVE_DIR/$n.transient" "$SERVE_DIR/$n.resumed" "$SERVE_DIR/$n.retry" "$SERVE_DIR/$n.model" "$SERVE_DIR/startup-streak" \
     "$SERVE_DIR/launch-backoff-until" "$SERVE_DIR/limit-streak" "$SERVE_DIR/$n.envfail" "$SERVE_DIR/$n.envhold" "$SERVE_DIR/$n.apierror" "$SERVE_DIR/$n.diagnosis"
+  model_streak_reset "${RUN_MODEL[$n]:-}"
 }
 
 # A session of the ticket $1 ended on a problem of the environment ($2 the cause, $3 the diagnosis): the ticket goes back
@@ -469,6 +481,7 @@ serve_transient() {
   # Nor a ticket start against autonomy.ticketsPerHour (#355): its last start is taken back.
   [ "$life" -ge 60 ] || serve_start_back "$n"
   echo "#$n: the session ended on a transient error ($why); it resumes on $model in ${delay}s (end $count in a row), not counted as a failure" >&2
+  model_streak_add "$model"
   if [ "$cause" = startup ]; then
     streak=$(state_update state_counter_add "$SERVE_DIR/startup-streak") || streak=1
     if [ "$streak" -ge 3 ]; then
@@ -482,6 +495,24 @@ serve_transient() {
     notify environment "" "#$n: the API or the network has been unreachable for about an hour ($why); retrying every ${SERVE_BACKOFF_MAX}s"
   fi
   serve_give_back "$n"
+}
+
+# A session of the ticket $1 that the CLI rejected the model of ($2 its words, #762): not the ticket's failure. The row is set aside for
+# the ticket (model_rejected: one alert, the role's default row from now on) and the ticket is started again at the next poll, as
+# for a session that died at once. When the default row cannot be used either the role is held (needs-human, cause config).
+serve_model_rejected() {
+  local n=$1 why=$2 life
+  serve_settled "$n"
+  life=$((SECONDS - ${RUN_STARTED[$n]:-$SECONDS}))
+  if [ "$life" -lt 60 ] && [ -n "${RUN_LAUNCH_LOG:-}" ]; then
+    state_update serve_launch_drop "$n" || true
+  fi
+  [ "$life" -ge 60 ] || serve_start_back "$n"
+  if model_rejected "$n" "$why"; then
+    serve_give_back "$n"
+    return 0
+  fi
+  case ${RUN_ROLE[$n]:-ticket} in reviewer | integrator | framer) serve_give_back "$n" ;; esac
 }
 
 # The time before which the ticket $1 is not started again (its transient backoff), 0 when none.

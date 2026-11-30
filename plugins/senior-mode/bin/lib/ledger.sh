@@ -101,12 +101,12 @@ ledger_running() {
   jq -nRc --slurpfile prices "$LIB/prices.json" "$LEDGER_TRANSCRIPT_JQ" "$tr" | jq -c '{tokens: (.input + .output + .cacheCreate), usd}'
 }
 
-# ledger_sum <since epoch> [ticket]: {"tokens": N, "usd": X} of the lines that ended at or after $1, of ticket $2 or of all of
+# ledger_sum <since epoch> [ticket [role]]: {"tokens": N, "usd": X} of the lines that ended at or after $1, of ticket $2 or of all of
 # them. usd adds the lines that have a cost, null when none has.
 ledger_sum() {
   { cat "$(ledger_dir)"/ledger-* 2>/dev/null || true; } |
-    jq -Rsc --argjson since "$1" --arg ticket "${2:-}" '
-      [split("\n")[] | fromjson? | select(type == "object" and (.ended // 0) >= $since and ($ticket == "" or (.ticket | tostring) == $ticket))] as $l
+    jq -Rsc --argjson since "$1" --arg ticket "${2:-}" --arg role "${3:-}" '
+      [split("\n")[] | fromjson? | select(type == "object" and (.ended // 0) >= $since and ($ticket == "" or (.ticket | tostring) == $ticket) and ($role == "" or .role == $role))] as $l
       | {tokens: ([$l[] | .input + .output + .cacheCreate] | add // 0),
          usd: ([$l[].usd | numbers] | if length == 0 then null else add * 10000 | round / 10000 end)}'
 }

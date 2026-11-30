@@ -3,7 +3,7 @@ DEFAULTS='{
   "language": "en",
   "ci": { "mode": "local" },
   "autonomy": { "maxTickets": 0, "parallel": 3, "maxConsecutiveFailures": 3, "fixRounds": 2, "merge": true, "mergeProtected": false, "quotaReserve": 20, "revert": true, "train": 3, "escalate": true, "sessionTimeout": 120, "sessionTimeoutBySize": { "S": 45, "M": 120, "L": 240 }, "schedule": "02:00", "ticketsPerHour": 0, "sessionsPerHour": 0, "minMemoryMB": 1024, "userSettings": false, "minDiskMB": 2048, "maxWorktrees": 0, "startupSeconds": 30, "startupMinutes": 3, "stallMinutes": 20 },
-  "serve": { "interval": 60, "grace": 600, "breakerCooldown": 900, "breakerMax": 14400, "backoffBase": 30, "backoffMax": 900, "callTimeout": 60, "unknownBackoffMax": 60, "unknownMaxAttempts": 3, "pendingReviewHours": 12, "worker": "", "leaseTtl": 600, "include": ["*"], "exclude": [], "envFiles": [] },
+  "serve": { "interval": 60, "grace": 600, "breakerCooldown": 900, "breakerMax": 14400, "backoffBase": 30, "backoffMax": 900, "callTimeout": 60, "unknownBackoffMax": 60, "unknownMaxAttempts": 3, "pendingReviewHours": 12, "fallbackAfter": 3, "worker": "", "leaseTtl": 600, "include": ["*"], "exclude": [], "envFiles": [] },
   "stuck": { "tokens": { "S": 5000000, "M": 10000000, "L": 20000000 } },
   "sandbox": { "mode": "auto", "runtime": "auto", "image": "", "credentialFile": "~/.config/senior-mode/credentials.env", "memory": "4g", "cpus": "2", "pids": 512 },
   "notify": { "mention": "", "webhook": "", "digest": true, "digestAt": "", "batchMinutes": 60, "heartbeat": { "url": "", "interval": 300 } },

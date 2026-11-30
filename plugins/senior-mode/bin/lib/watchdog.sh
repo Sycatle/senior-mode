@@ -72,9 +72,9 @@ wd_watch() {
     [ "${WD_AT[$n.$i]}" -le "$last" ] || last=${WD_AT[$n.$i]}
     [ $((now - ${WD_AT[$n.$i]})) -lt $((SERVE_STALL * unit)) ] || quiet+="${quiet:+, }${name[$i]}"
   done
-  limit=${SERVE_TIMEOUT[${SERVE_SIZE[$n]:-M}]:-${SERVE_TIMEOUT[M]:-$RUN_TIMEOUT}}
+  limit=${RUN_MINUTES[$n]:-${SERVE_TIMEOUT[${SERVE_SIZE[$n]:-M}]:-${SERVE_TIMEOUT[M]:-$RUN_TIMEOUT}}}
   if [ $((now - RUN_STARTED[$n])) -ge $((limit * unit)) ]; then
-    why="timed out after $limit minute$([ "$limit" -eq 1 ] || echo s) (autonomy.sessionTimeout, Size ${SERVE_SIZE[$n]:-M})"
+    why="timed out after $limit minute$([ "$limit" -eq 1 ] || echo s) ($([ -n "${RUN_MINUTES[$n]:-}" ] && echo "models budget.minutes" || echo "autonomy.sessionTimeout, Size ${SERVE_SIZE[$n]:-M}"))"
   elif [ "$base" = true ] && [ $((now - RUN_STARTED[$n])) -ge $((SERVE_STARTUP_MIN * unit)) ]; then
     why="hung at startup: no sign of life in $SERVE_STARTUP_MIN minute$([ "$SERVE_STARTUP_MIN" -eq 1 ] || echo s) (autonomy.startupMinutes)"
   elif [ $((now - last)) -ge $((SERVE_STALL * unit)) ]; then

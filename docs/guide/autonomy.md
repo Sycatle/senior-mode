@@ -701,7 +701,8 @@ command, not a model, applies these bounds:
   back. A batch counts as one slot of `autonomy.parallel`, and the Paths of all its tickets are
   compared with what runs next to it.
 - **Retry on Opus:** a ticket that fails on Sonnet is tried once more on Opus, from the same worktree
-  (`autonomy.escalate`, default true).
+  (`autonomy.escalate`, default true). A `models` row can set its own steps, a fallback after transient ends and a
+  budget (sessions, cost, minutes): see [the model routing table](configuration.md#model-routing-table).
 - **Circuit breaker:** after `autonomy.maxConsecutiveFailures` failed tickets in a row (default 3), or
   as soon as a ticket outgrows its size, no new ticket starts. A failed ticket goes back to Backlog
   with a comment that says why; its branch and worktree are kept. A session that ends `outgrown: needs a person: <what>`

@@ -4,7 +4,8 @@
 
 The rigor of a senior engineering team for AI coding agents: framing, tickets, specs and ADRs, TDD,
 commits, verification, review and security. It works in any harness that reads Agent Skills, and uses
-each one to the full: Claude Code, opencode, Codex CLI and Tomorrow Code.
+each one to the full: Claude Code, opencode and Tomorrow Code. A Codex CLI package is generated too,
+but not proven in a real session.
 
 senior-mode does not run your agents: autonomy belongs to the harness.
 

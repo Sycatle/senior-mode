@@ -56,7 +56,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
   (2026-12-02, local branches `proof/claude` and `proof/opencode`, ticket `clamp`): Claude Code 2.1 (11 turns,
   0.51 USD) and opencode each delivered it test-first (5 tests seen failing), with commits the hooks accepted,
   `senior-mode check` green and the ticket marked done. Both put the tests in their own commit, following the
-  sandbox's history over the `commit` skill. Left: Codex and `tmrw` sessions (neither on this machine's PATH),
+  sandbox's history over the `commit` skill. Left: the `tmrw` session (Codex is not installed: its package stays unproven, ADR 0036),
   merging sandbox #65 (its v1 ruleset), batch 8, then the 1.0.0 release. One real session per harness on `senior-mode-sandbox` (frame a toy ticket,
   deliver it, review it), recorded in the release pull request; `docs/vision.md` rewritten; marketplace
   published.

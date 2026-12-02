@@ -7,17 +7,18 @@ Everything below this section is v1 history. One batch = one pull request, merge
 ### Phase 0: clean up (no pull request)
 
 - [ ] Stop the v1 `serve` daemons and crons on sya-dev-01 (unreachable on 2026-12-02; none run locally).
-- [ ] Close the 97 open issues as not planned, with a comment citing ADR 0035; close Project 3; delete
+- [x] Close the 97 open issues as not planned, with a comment citing ADR 0035; close Project 3; delete
   Projects 5 and 6.
-- [ ] Delete every branch (local and remote) and worktree but `main`.
-- [ ] Reset `senior-mode-sandbox`: remove its v1 config, add a `docs/backlog.md` of three toy tickets.
+- [x] Delete every branch (local and remote) and worktree but `main`.
+- [ ] Reset `senior-mode-sandbox`: remove its v1 config, add a `docs/backlog.md` of three toy tickets
+  (pull request #65 there; its v1 ruleset still requires the `senior-mode/*` statuses and a code owner review).
 
 ### Phase 1: skeleton
 
-- [ ] Batch 1: delete v1 (`plugins/senior-mode`, `tests/`, `evals/`, v1 `.github/scripts`) and lay out v2:
+- [x] Batch 1: delete v1 (`plugins/senior-mode`, `tests/`, `evals/`, v1 `.github/scripts`) and lay out v2:
   `src/<plugin>/{skills,agents,hooks}` as the one source, `bin/senior-mode` and `bin/lib/`, `tests/`,
-  `.claude-plugin/marketplace.json`. `check` = ShellCheck and CLI tests. `ci.yml` runs `check`;
-  release-please set for 1.0.0. `CLAUDE.md` (80 lines max) and the READMEs rewritten for v2.
+  `.claude-plugin/marketplace.json`. `check` = ShellCheck and CLI tests. (`src/` comes with batch 2.) `ci.yml` runs `check`;
+  release-please at the root (`release-as: 1.0.0` comes with batch 10). `CLAUDE.md` (80 lines max) and the READMEs rewritten for v2.
 - [ ] Batch 2: `build`. Settle each target's format first (opencode skills, agents, commands and JS
   plugin; Codex skills, AGENTS.md and config; Claude plugin; `tomorrow.*` fields), then generate
   `plugins/<plugin>`, `dist/opencode`, `dist/codex`. `check` fails on drift. `install opencode|codex`

@@ -1,8 +1,8 @@
 # Security policy
 
-senior-mode runs inside Claude Code with your permissions: its hooks and its CLI execute shell
-commands, call the GitHub API with your `gh` token, and can merge pull requests in autonomous runs.
-A flaw that lets a prompt, a file or a pull request bypass its guardrails is a security issue.
+senior-mode runs inside your coding agent's harness with your permissions: its hooks and its CLI
+execute shell commands and may call the GitHub API with your `gh` token. A flaw that lets a prompt,
+a file or a pull request bypass its guards is a security issue.
 
 ## Supported versions
 

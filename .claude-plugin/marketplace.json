@@ -1,12 +1,14 @@
 {
   "name": "senior-mode",
-  "owner": { "name": "sycatle" },
+  "owner": {
+    "name": "sycatle"
+  },
   "description": "senior-mode and its companion plugins.",
   "plugins": [
     {
       "name": "senior-mode",
       "source": "./plugins/senior-mode",
-      "description": "Makes AI-assisted coding work like a senior engineering team: framing, specs and ADRs, TDD, atomic commits, a GitHub Projects roadmap, required reviews and bounded autonomous agents."
+      "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review."
     }
   ]
 }

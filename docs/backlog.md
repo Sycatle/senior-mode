@@ -6,7 +6,8 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 ### Phase 0: clean up (no pull request)
 
-- [ ] Stop the v1 `serve` daemons and crons on sya-dev-01 (unreachable on 2026-12-02; none run locally).
+- [ ] Stop the v1 `serve` daemons and crons on sya-dev-01 (unreachable again on 2026-12-02, SSH timeout; none
+  run locally).
 - [x] Close the 97 open issues as not planned, with a comment citing ADR 0035; close Project 3; delete
   Projects 5 and 6.
 - [x] Delete every branch (local and remote) and worktree but `main`.
@@ -59,8 +60,9 @@ Everything below this section is v1 history. One batch = one pull request, merge
   `senior-mode check` green and the ticket marked done. Both put the tests in their own commit, following the
   sandbox's history over the `commit` skill. Then `tmrw` (release build from main 815fb8a, no
   `--plugin-dir` yet: skills, agents and the hook copied into `.claude/`; branch `proof/tmrw`, 7 turns, 0.07 USD): same result, tests in their own commit again although the
-  `commit` skill now says why not, so the split comes from the sandbox's history or a skill not loaded, still to
-  look at. Codex is not installed: its package stays unproven (ADR 0036). Release prep: `release-as`
+  `commit` skill now says why not (that session's skills were copied before it loaded them). Rerun with
+  Claude Code on 1.4.0 (branch `proof/claude-2`, traced): `commit` loaded on its own, tests and code in one
+  commit, `check` green; settled. Codex is not installed: its package stays unproven (ADR 0036). Release prep: `release-as`
   1.0.0 (#979). Left: merging sandbox #65 (its v1 ruleset), then the 1.0.0 release on the owner's go. One real session per harness on `senior-mode-sandbox` (frame a toy ticket,
   deliver it, review it), recorded in the release pull request; `docs/vision.md` rewritten; marketplace
   published.

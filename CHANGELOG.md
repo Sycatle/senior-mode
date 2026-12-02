@@ -5,85 +5,26 @@
 
 ### ⚠ BREAKING CHANGES
 
-* every v1 command, skill, agent and hook is removed.
+* senior-mode v2 (ADR 0035, ADR 0036): the rigor of a senior engineering team for any harness, without the
+  runner. Every v1 command, skill, agent and hook is removed, including the delivery daemon (`serve`, `run`,
+  `pick`, `decide`, `notify`); running agents is the harness's job. v1 stays at the tag `senior-mode--v0.9.0`,
+  and the features merged into v1 after 0.9.0 were removed with it.
 
 ### Features
 
-* **agents:** the browser agent runs shots and retries once ([5b8072c](https://github.com/Sycatle/senior-mode/commit/5b8072cc91cdbff3a2e7c282ba64f8b2090a3bc7)), closes [#794](https://github.com/Sycatle/senior-mode/issues/794)
-* **broker:** a sandboxed reviewer may run senior-mode shots and push its screenshots branch ([1369ef9](https://github.com/Sycatle/senior-mode/commit/1369ef9b31596e61e3028e364f3a748978276f59)), closes [#937](https://github.com/Sycatle/senior-mode/issues/937)
-* **build:** one source, a package per harness ([45bb7e4](https://github.com/Sycatle/senior-mode/commit/45bb7e4ccc5e427bec9c28d295e9e5343f023244))
-* **check:** mutation score on touched logic files, ratcheted, in tier 3 ([0b65f63](https://github.com/Sycatle/senior-mode/commit/0b65f635345adc74c567f92e7a9de45cce6f0aa6)), closes [#495](https://github.com/Sycatle/senior-mode/issues/495)
-* **check:** per-route JS bundle budget ratcheted on the base ([bf2ef86](https://github.com/Sycatle/senior-mode/commit/bf2ef868219d73014e697adaca1b58b7720877fc)), closes [#502](https://github.com/Sycatle/senior-mode/issues/502)
-* **check:** SELECT *, unbounded findMany and blocking calls in handlers ([76cd2a4](https://github.com/Sycatle/senior-mode/commit/76cd2a497460cbf90e0579511bda4ca5b91bd880)), closes [#749](https://github.com/Sycatle/senior-mode/issues/749)
-* **check:** time budget, history, and a ticket for the slowest check ([510182f](https://github.com/Sycatle/senior-mode/commit/510182f24dda1748ee1458a947e95352a893ece3)), closes [#480](https://github.com/Sycatle/senior-mode/issues/480)
-* **check:** v2 skeleton with a check that proves a change ([7da4d5a](https://github.com/Sycatle/senior-mode/commit/7da4d5a91c64d5f44870352d9f614743ba8bf5d3))
-* **config:** an invalid customization keeps the last valid one and never stops the daemon ([336c2de](https://github.com/Sycatle/senior-mode/commit/336c2ded1510fed70c967fa750c411792276a562)), closes [#444](https://github.com/Sycatle/senior-mode/issues/444)
-* **config:** model routing table, resolution, explain and floors validation ([e976df8](https://github.com/Sycatle/senior-mode/commit/e976df82704afa41ef72302b2773b1a4d53d258f)), closes [#759](https://github.com/Sycatle/senior-mode/issues/759)
-* **config:** what an organization layer may and may not set ([1f3f43b](https://github.com/Sycatle/senior-mode/commit/1f3f43b50cf99c436ec49c9023804183d9a26071)), closes [#735](https://github.com/Sycatle/senior-mode/issues/735)
-* **context:** organization knowledge, ADRs and vision in the briefing and check ([51f363c](https://github.com/Sycatle/senior-mode/commit/51f363c2c6040da06c0e561dcb9e98c9bfb41dc9)), closes [#459](https://github.com/Sycatle/senior-mode/issues/459)
-* **decide:** a collaborator's /decide comment answers a decision ([2de82d9](https://github.com/Sycatle/senior-mode/commit/2de82d981f912241fda0f164e7d84288379b5766)), closes [#800](https://github.com/Sycatle/senior-mode/issues/800)
-* **decide:** the decision marker with ids and options, expiry and plain notification text ([b0c47f8](https://github.com/Sycatle/senior-mode/commit/b0c47f8014649c678b3c3f613ada87b9299a5a41)), closes [#799](https://github.com/Sycatle/senior-mode/issues/799)
-* **frame:** frame a cross-repo epic and verify its shape ([8d93e8b](https://github.com/Sycatle/senior-mode/commit/8d93e8bf02abe2491a9e4f4be8306cf5dbab1ebf)), closes [#457](https://github.com/Sycatle/senior-mode/issues/457)
-* **guard:** the non-negotiable guards in git and in each harness ([ce4bcd1](https://github.com/Sycatle/senior-mode/commit/ce4bcd1fef6843121a01ca443dc603d8d6d72927))
-* **hooks:** event payload, JSON schema, fixtures, hooks config and durable emit ([6b0aeef](https://github.com/Sycatle/senior-mode/commit/6b0aeef3cda4d6fc7dec520f0caa7c10bfeb76eb)), closes [#746](https://github.com/Sycatle/senior-mode/issues/746)
-* **models:** launch with the resolved row, escalation, fallback, budget and rejected models ([74cbb18](https://github.com/Sycatle/senior-mode/commit/74cbb18086ef2b86e32704085b2fef6af7e1e6ee)), closes [#762](https://github.com/Sycatle/senior-mode/issues/762)
-* **notify:** answer decisions from Telegram ([8acc190](https://github.com/Sycatle/senior-mode/commit/8acc190eca9a65f6c2f8bc589ba15a5c99f9c54c)), closes [#467](https://github.com/Sycatle/senior-mode/issues/467)
-* **pick:** order Ready tickets by urgency, milestone, critical path and unblocks ([cf461d6](https://github.com/Sycatle/senior-mode/commit/cf461d6bbe370a62072a8942d70b1a2cb240ae6e)), closes [#724](https://github.com/Sycatle/senior-mode/issues/724)
-* **pick:** undated milestones sort by their number, before tickets with no milestone ([fc5a147](https://github.com/Sycatle/senior-mode/commit/fc5a14751d760c89d73ee8e003e2a0fab090519a))
-* **ready:** ready --touched compares a pull request's files with the ticket's Paths ([bde17c5](https://github.com/Sycatle/senior-mode/commit/bde17c51e28948a0255d2e4d4e51e9c80645713a)), closes [#732](https://github.com/Sycatle/senior-mode/issues/732)
-* **release:** human-readable release summary ([b399e28](https://github.com/Sycatle/senior-mode/commit/b399e2807757f66fd44a2697f0d6fc27f507df8b)), closes [#397](https://github.com/Sycatle/senior-mode/issues/397)
-* **retro:** adaptive model routing is proposed as a config pull request ([49f20c4](https://github.com/Sycatle/senior-mode/commit/49f20c43f57d87a0250b15c90e9369939d5c4b5a)), closes [#365](https://github.com/Sycatle/senior-mode/issues/365)
-* **roles:** declare a role, validate it and select it by trigger ([20fae9e](https://github.com/Sycatle/senior-mode/commit/20fae9e1bd159b3eae0ceeac719d227716957fb9)), closes [#770](https://github.com/Sycatle/senior-mode/issues/770)
-* **run:** capture the usage window from the session stream ([d658a3b](https://github.com/Sycatle/senior-mode/commit/d658a3b57fef96e7c26aa80c57315e92603b7d7f)), closes [#748](https://github.com/Sycatle/senior-mode/issues/748)
-* **run:** rules digest and shared-code map in the session prompts ([b951780](https://github.com/Sycatle/senior-mode/commit/b95178064f22bcf141f98c82a4c6e97f7ae90573)), closes [#483](https://github.com/Sycatle/senior-mode/issues/483)
-* **run:** the heavy status gates the merge and a failure starts a fix session ([7f899b6](https://github.com/Sycatle/senior-mode/commit/7f899b6ba3eefb3e3d58e8865b3c56ef8325bfdc)), closes [#718](https://github.com/Sycatle/senior-mode/issues/718)
-* **security:** the senior-security module ([873d6f3](https://github.com/Sycatle/senior-mode/commit/873d6f3ea9dcc7a9ae7e6671639c53cb82ad98b1))
-* **serve:** a cost ledger per session and ticket from the session transcript ([56915fb](https://github.com/Sycatle/senior-mode/commit/56915fb49c55a0046930ba63b667cd771a9dd8f8)), closes [#460](https://github.com/Sycatle/senior-mode/issues/460)
-* **serve:** bisect a red train and evict the culprit ([c39a65a](https://github.com/Sycatle/senior-mode/commit/c39a65a08a659af79fd83853d7250d94a556bc44)), closes [#421](https://github.com/Sycatle/senior-mode/issues/421)
-* **serve:** claim and release ticket leases, and list them ([272e392](https://github.com/Sycatle/senior-mode/commit/272e3929d3b28f507cd431e606cd3f9441fde9b7)), closes [#767](https://github.com/Sycatle/senior-mode/issues/767)
-* **serve:** dead-man's switch heartbeat ([3927360](https://github.com/Sycatle/senior-mode/commit/3927360a6109e58c0eed713737586e58346af8e7)), closes [#390](https://github.com/Sycatle/senior-mode/issues/390)
-* **serve:** form the merge train and check its tip once ([4c4ed55](https://github.com/Sycatle/senior-mode/commit/4c4ed55760c208bf15b3faca2b9df146bdf28b46)), closes [#737](https://github.com/Sycatle/senior-mode/issues/737)
-* **serve:** machine self-health before each launch ([2b54d85](https://github.com/Sycatle/senior-mode/commit/2b54d8545edaaaecc74dafd6183834d5fa6bbe6a)), closes [#392](https://github.com/Sycatle/senior-mode/issues/392)
-* **serve:** one systemd unit per repository ([a278cf5](https://github.com/Sycatle/senior-mode/commit/a278cf530f2d4618e17dcd3f1347ffd09814a195)), closes [#571](https://github.com/Sycatle/senior-mode/issues/571)
-* **serve:** parallelism follows the usage window and the interactive reserve ([0103db8](https://github.com/Sycatle/senior-mode/commit/0103db8860e58ea6744a69c6fa3a20728387cd07)), closes [#752](https://github.com/Sycatle/senior-mode/issues/752)
-* **serve:** protected pull requests may merge on a green security pass when the owner opts in ([f77cdb4](https://github.com/Sycatle/senior-mode/commit/f77cdb41a604f687b9633e239016452aa7f7f878)), closes [#642](https://github.com/Sycatle/senior-mode/issues/642)
-* **serve:** reserve for the critical ticket, label blocked-by cycles, print the critical path ([3f55a6e](https://github.com/Sycatle/senior-mode/commit/3f55a6ef7b3fe0fef03fd204d1acbf34a9851986)), closes [#727](https://github.com/Sycatle/senior-mode/issues/727)
-* **serve:** resolve additive conflicts on shared root files before the integrator ([f83c7c3](https://github.com/Sycatle/senior-mode/commit/f83c7c38f5c7830625931368af92e1ec0116bf72)), closes [#719](https://github.com/Sycatle/senior-mode/issues/719)
-* **serve:** resume an interrupted session with claude --resume ([d42a4a7](https://github.com/Sycatle/senior-mode/commit/d42a4a7f1c7e8a7a1a4d8d38b952640c0ab485f5)), closes [#388](https://github.com/Sycatle/senior-mode/issues/388)
-* **serve:** revert a merge that turns main red ([4feeb15](https://github.com/Sycatle/senior-mode/commit/4feeb15b412992e9266947a2be72453a574943f6)), closes [#312](https://github.com/Sycatle/senior-mode/issues/312)
-* **serve:** switch to a newer plugin version between tickets after a health check ([1ce049f](https://github.com/Sycatle/senior-mode/commit/1ce049f85fbd6ea82688df1a9b165132741828d8)), closes [#784](https://github.com/Sycatle/senior-mode/issues/784)
-* **serve:** the served set of a Project: adopted repositories of its owner, and nothing foreign ([ab9b8be](https://github.com/Sycatle/senior-mode/commit/ab9b8bef7a23441cb45ede5dee3901c0b6353aa9)), closes [#451](https://github.com/Sycatle/senior-mode/issues/451)
-* **serve:** the watchdog stops a stuck session, and the second stop gives a diagnosis ([44bde39](https://github.com/Sycatle/senior-mode/commit/44bde394f90fe2dd6774826901e2d72f68cf656d)), closes [#360](https://github.com/Sycatle/senior-mode/issues/360)
-* **setup:** detect and respect organization rulesets ([a8042e1](https://github.com/Sycatle/senior-mode/commit/a8042e1d85a65687b19f7158cf63fc4b04d77d00)), closes [#738](https://github.com/Sycatle/senior-mode/issues/738)
-* **skills:** debug and design ([4b4cdbc](https://github.com/Sycatle/senior-mode/commit/4b4cdbcae7d87cbfbcfff2f669575ccf3e031231))
-* **skills:** delivery - tdd, commit, review and a fresh-context reviewer ([2515f12](https://github.com/Sycatle/senior-mode/commit/2515f1220bf225a58109aa77fa39cd87e747b0d1))
-* **skills:** status, docs and retro over the tracker ([0346059](https://github.com/Sycatle/senior-mode/commit/034605980dd88ea6c4950b0b8ac44a7edc9e2122))
-* **skills:** the framing skills - triage, grill, spec, adr, ready, to-tickets, frame ([ae54ab2](https://github.com/Sycatle/senior-mode/commit/ae54ab20a1727f618cd7c1353f83ead5f2aa9429))
-* **start:** lanes by risk, hardened by the orchestrator, never lightened ([e081b85](https://github.com/Sycatle/senior-mode/commit/e081b85f70749a992b728319c76dd5f72b6f0a3e)), closes [#485](https://github.com/Sycatle/senior-mode/issues/485)
+* **build:** one source, a package per harness: Claude Code, opencode, Codex CLI (generated, unproven) ([45bb7e4](https://github.com/Sycatle/senior-mode/commit/45bb7e4ccc5e427bec9c28d295e9e5343f023244))
+* **guard:** the non-negotiable guards in git and in each harness: Conventional commits, the secret scan, no direct push to the default branch ([ce4bcd1](https://github.com/Sycatle/senior-mode/commit/ce4bcd1fef6843121a01ca443dc603d8d6d72927))
 * **ticket:** one tool-neutral view of a backlog file or a GitHub Project ([2b0049a](https://github.com/Sycatle/senior-mode/commit/2b0049a36e7af7f7da256a88f8f7bc461c82ece2))
-* **tomorrow:** declare method, proofs, boundary and review roles to tmrw ([48db0df](https://github.com/Sycatle/senior-mode/commit/48db0df4f5010fcadbc07b733e2203ba08f6c716))
-
+* **skills:** the framing skills: triage, grill, spec, adr, ready, to-tickets, frame ([ae54ab2](https://github.com/Sycatle/senior-mode/commit/ae54ab20a1727f618cd7c1353f83ead5f2aa9429))
+* **skills:** delivery: tdd, commit, review and a fresh-context reviewer ([2515f12](https://github.com/Sycatle/senior-mode/commit/2515f1220bf225a58109aa77fa39cd87e747b0d1))
+* **skills:** debug and design ([4b4cdbc](https://github.com/Sycatle/senior-mode/commit/4b4cdbcae7d87cbfbcfff2f669575ccf3e031231))
+* **skills:** status, docs and retro over the tracker ([0346059](https://github.com/Sycatle/senior-mode/commit/034605980dd88ea6c4950b0b8ac44a7edc9e2122))
+* **security:** the senior-security module: a security skill and agent, audit, protected zones, a wider secret scan ([873d6f3](https://github.com/Sycatle/senior-mode/commit/873d6f3ea9dcc7a9ae7e6671639c53cb82ad98b1))
+* **tomorrow:** declare method, proofs, boundary and review roles to Tomorrow Code (tomorrow.* version 1) ([48db0df](https://github.com/Sycatle/senior-mode/commit/48db0df4f5010fcadbc07b733e2203ba08f6c716))
 
 ### Bug Fixes
 
-* **check:** a bundle route is stale only beyond the tolerance ([d876276](https://github.com/Sycatle/senior-mode/commit/d87627690aa16b57d54cd388816276af546997cb)), closes [#502](https://github.com/Sycatle/senior-mode/issues/502)
-* **config:** a package's commands from the organization layer need org.allowExec too ([9319494](https://github.com/Sycatle/senior-mode/commit/9319494f29e747ce8bfaba50e52d44048e711fa7))
-* **models:** a floor broken by an invalid config is alerted once, by the config watch ([1897b02](https://github.com/Sycatle/senior-mode/commit/1897b02f1e40c8fb3bb6550521d1f9de99c443dc))
 * **release:** bump the CLI copy shipped in the core plugin ([d3bdee5](https://github.com/Sycatle/senior-mode/commit/d3bdee5649b368ea442ec38fcb97cbad68d87f3c))
-* **serve:** serve owns its tmux server, and a session's leftovers never include it ([1209fc0](https://github.com/Sycatle/senior-mode/commit/1209fc081002d197b53bd60859d4b4792200c183)), closes [#682](https://github.com/Sycatle/senior-mode/issues/682)
-* **serve:** the additive conflict path leaves a branch that already has the base to the next poll ([1249253](https://github.com/Sycatle/senior-mode/commit/1249253a1412221442d3d3ab821f561285e36a1e)), closes [#719](https://github.com/Sycatle/senior-mode/issues/719)
-* **tests:** red-tests sources product.sh, which the briefing now needs ([9317512](https://github.com/Sycatle/senior-mode/commit/93175124fe46b34e92e941e19d8098116698c3c7))
-* **tests:** serve-config sources roles.sh, which config validate now calls ([9b7f6fe](https://github.com/Sycatle/senior-mode/commit/9b7f6fec75e25e7630c055ea9b40e3d3993a6352))
-
-
-### Performance Improvements
-
-* **check:** read a fresh .next instead of building it again for the bundle budget ([90aec8f](https://github.com/Sycatle/senior-mode/commit/90aec8f90b8dcb9dbaf90b7b00ffc9c3825f7f3e)), closes [#927](https://github.com/Sycatle/senior-mode/issues/927)
-
-
-### Code Refactoring
-
-* remove senior-mode v1 ([dcdaee3](https://github.com/Sycatle/senior-mode/commit/dcdaee30de6d590d24eaac8f8be09c2e2ba04a5a))
 
 ## [0.9.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v0.8.0...senior-mode--v0.9.0) (2026-11-29)
 

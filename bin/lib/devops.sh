@@ -1,7 +1,9 @@
 # shellcheck shell=bash
 # The mechanical side of senior-devops (ADR 0035 point 8, framed 2026-12-02): a CI that runs `senior-mode check`,
 # CODEOWNERS, a release tool, and a ruleset on the default branch. `plan` says what `apply` would do; `apply`
-# writes the files (left uncommitted) and creates or updates the ruleset. Its skill lives in src/senior-devops.
+# writes the files (left uncommitted), installs the git hooks, and creates or updates the ruleset. On GitHub Free a
+# private repository has no ruleset (HTTP 403): the git hooks are then the only guard, and devops says so.
+# Its skill lives in src/senior-devops.
 
 DEVOPS_WORKFLOW=.github/workflows/senior-mode.yml
 DEVOPS_CHECK="senior-mode check"
@@ -64,12 +66,19 @@ devops_ruleset() {
 # devops_run plan|apply [--local]: --local keeps the guard local (no CI, no required check), for an account
 # without Actions.
 devops_run() {
-  local mode=${1:-} local=0 root repo branch tool owner type version id ci=true
+  local mode=${1:-} local=0 root repo branch tool owner type version id list ci=true
   case "$mode" in plan | apply) shift ;; *) die "usage: senior-mode devops plan|apply [--local]" ;; esac
   case "${1:-}" in --local) local=1 ci=false ;; "") ;; *) die "usage: senior-mode devops plan|apply [--local]" ;; esac
   root=$(repo_root)
   branch=$(default_branch)
   repo=$(devops_repo)
+
+  if grep -q '^# senior-mode hook' "$(git -C "$root" rev-parse --git-path hooks)/pre-push" 2>/dev/null; then
+    echo "keep    git hooks"
+  else
+    echo "create  git hooks (senior-mode setup): commit format, secret scan, no direct push to $branch"
+    [ "$mode" = apply ] && (cd "$root" && setup_hooks >/dev/null)
+  fi
 
   if [ "$local" -eq 1 ]; then
     echo "skip    CI: the guard stays local (senior-mode check before each merge)"
@@ -77,6 +86,8 @@ devops_run() {
     echo "keep    $DEVOPS_WORKFLOW"
   else
     echo "create  $DEVOPS_WORKFLOW (runs \"$DEVOPS_CHECK\"; add the project's toolchain steps)"
+    [ -n "$repo" ] && [ "$(gh api "repos/$repo" -q .private 2>/dev/null)" = true ] &&
+      echo "note    private repository: the CI spends Actions minutes (2,000 a month on GitHub Free); --local avoids it"
     [ "$mode" = apply ] && mkdir -p "$root/.github/workflows" && devops_workflow "$branch" >"$root/$DEVOPS_WORKFLOW"
   fi
 
@@ -111,7 +122,15 @@ devops_run() {
     echo "skip    ruleset: no GitHub repository (gh and a GitHub remote are needed)"
     return 0
   fi
-  id=$(gh api "repos/$repo/rulesets" -q ".[] | select(.name == \"$DEVOPS_RULESET\") | .id" 2>/dev/null) || true
+  if ! list=$(gh api "repos/$repo/rulesets" 2>&1); then
+    if grep -q "Upgrade to GitHub Pro" <<<"$list"; then
+      echo "skip    ruleset: GitHub Free has none for a private repository; the pre-push hook refuses a direct" \
+        "push to $branch, and a public repository or GitHub Pro would enforce it on the server"
+      return 0
+    fi
+    die "devops: cannot read the rulesets of $repo: $list"
+  fi
+  id=$(jq -r --arg n "$DEVOPS_RULESET" '.[] | select(.name == $n) | .id' <<<"$list")
   echo "$([ -n "$id" ] && echo update || echo create)  ruleset $DEVOPS_RULESET on $repo ($branch): pull request," \
     "no force push or deletion$([ "$ci" = true ] && echo ", \"$DEVOPS_CHECK\" required")"
   [ "$mode" = apply ] || return 0

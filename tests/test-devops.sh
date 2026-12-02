@@ -24,14 +24,24 @@ echo "$*" >>"$GH_LOG"
 case "$*" in
   "repo view"*) echo acme/app ;;
   "api user"*) echo octo ;;
-  "api repos/acme/app/rulesets -q"*) [ -f "$GH_LOG.has" ] && echo 42 ;;
+  "api repos/acme/app -q .private") [ -f "$GH_LOG.private" ] && echo true || echo false ;;
+  "api repos/acme/app/rulesets")
+    if [ -f "$GH_LOG.free" ]; then
+      echo '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'
+      echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2
+      exit 1
+    fi
+    if [ -f "$GH_LOG.has" ]; then echo '[{"id": 42, "name": "senior-mode"}]'; else echo '[]'; fi ;;
   *"--input -") cat >>"$GH_LOG.body" ;;
 esac
 SH
 chmod +x fake/gh
 export PATH=$PWD/fake:$PATH GH_LOG=$PWD/gh.log
 echo '{"name": "app", "version": "1.2.0"}' >package.json
+expect "plan names the missing hooks" 0 "$SM" devops plan
+contains "and offers them" "create  git hooks"
 expect "apply succeeds" 0 "$SM" devops apply
+expect "apply installs the hooks" 0 grep -q '^# senior-mode hook' .git/hooks/pre-push
 OUT=$(cat .github/workflows/senior-mode.yml)
 contains "the workflow runs check" '/bin/senior-mode" check'
 contains "pinned to this version" "senior-mode--v$("$SM" version)"
@@ -51,12 +61,25 @@ contains "no required approval" "0"
 rm gh.log.body
 expect "a second apply keeps the files" 0 "$SM" devops apply --local
 contains "keeps CODEOWNERS" "keep    CODEOWNERS"
+contains "keeps the hooks" "keep    git hooks"
 contains "keeps the release tool" "keep    release: release-please"
 contains "local skips the CI" "skip    CI"
 OUT=$(cat gh.log)
 contains "updates the ruleset" "api -X PUT repos/acme/app/rulesets/42 --input -"
 OUT=$(jq -c '[.rules[].type]' gh.log.body)
 contains "local requires no check" '["deletion","non_fast_forward","pull_request"]'
+
+# GitHub Free, private repository: no ruleset, no failure.
+sandbox
+: >"$GH_LOG.private"
+: >"$GH_LOG.free"
+expect "plan on a free private repository" 0 "$SM" devops plan
+contains "warns about Actions minutes" "note    private repository"
+contains "skips the ruleset and says why" "skip    ruleset: GitHub Free"
+expect "apply on a free private repository" 0 "$SM" devops apply --local
+contains "still skips it" "skip    ruleset: GitHub Free"
+expect "still installs the hooks" 0 grep -q '^# senior-mode hook' .git/hooks/pre-push
+rm "$GH_LOG.private" "$GH_LOG.free"
 
 sandbox
 mkdir .changeset

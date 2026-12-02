@@ -1,8 +1,0 @@
-{
-  "$schema": "../schema/profile.schema.json",
-  "description": "The default process (ADR 0034): no independent review, a pull request merges once check is green and no bound stops it. The shipped fast profile lifts the review with no ADR of the project; a project profile that lifts a gate still needs one.",
-  "extends": "strict",
-  "gates": {
-    "review": false
-  }
-}

@@ -44,4 +44,5 @@ than the behaviour you build.
   unit tests only where logic hides.
 - **A spike:** explore freely, then throw it away or cover it as above before it is merged.
 
-The tests go in the same commit as the code they cover.
+Red is a step of the loop, not a commit: commit once green, the tests with the code they cover, so every
+commit builds (see `commit`).

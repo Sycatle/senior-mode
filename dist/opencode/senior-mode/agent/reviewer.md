@@ -32,6 +32,9 @@ boundary, secrets, unbounded queries or loops over I/O, a migration that cannot 
 
 ## How to report
 
+Start with one line, `VERDICT: block` when anything blocks the merge, else `VERDICT: ok`: the harness
+reads it to decide whether the change goes back to its author.
+
 Run the tests or commands you need to confirm a finding; quote the line. For each finding: where, what is
 wrong, why it matters, and the smallest fix. Separate what blocks the merge (a defect, a broken criterion,
 a missing test, a contradicted decision, a security hole) from what is worth a look. Say plainly when you

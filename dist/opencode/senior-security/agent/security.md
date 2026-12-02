@@ -26,6 +26,9 @@ most security bugs live in what the change connects to, not in the lines themsel
 
 ## How to report
 
+Start with one line, `VERDICT: block` when a critical or high finding stands, else `VERDICT: ok`: the
+harness reads it to decide whether the change goes back to its author.
+
 For each finding: where, the attack in one or two sentences (who, what input, what they gain), the
 severity (critical: from outside without credentials, or other users' data or money; high: any logged-in
 user or a plausible foothold; medium and low: hardening), and the smallest fix. Confirm a finding by

@@ -5,9 +5,11 @@
 #   plugin.json                 {"description": ...}
 #   skills/<name>/SKILL.md      frontmatter: name, description, invocation (auto or explicit), other keys kept
 #   agents/<name>.md            frontmatter: name, description, access (read or write)
+#   hooks/hooks.json            Claude Code hooks (tmrw reads them too), copied as is
+#   opencode/<name>.ts          opencode plugins, copied as is
 # Output, all generated, never edited by hand:
 #   .claude-plugin/marketplace.json and plugins/<plugin>/   Claude Code (tmrw reads the same package)
-#   dist/opencode/<plugin>/{skills,agent,command}/          opencode
+#   dist/opencode/<plugin>/{skills,agent,command,plugins}/  opencode
 #   dist/codex/<plugin>/                                    Codex CLI plugin (.codex-plugin, skills)
 
 BUILD_OWNER=sycatle
@@ -101,7 +103,7 @@ build_plugin() {
     "$src/plugin.json") || die "build: $src/plugin.json is not valid JSON"
 
   mkdir -p "$out/plugins/$p/.claude-plugin" "$out/dist/codex/$p/.codex-plugin"
-  jq . <<<"$meta" >"$out/plugins/$p/.claude-plugin/plugin.json"
+  jq ". + {network: {hosts: []}}" <<<"$meta" >"$out/plugins/$p/.claude-plugin/plugin.json"
   jq '. + {skills: "./skills/"}' <<<"$meta" >"$out/dist/codex/$p/.codex-plugin/plugin.json"
   [ "$p" = senior-mode ] && mkdir -p "$out/plugins/$p/bin" && cp -R "$root/bin/." "$out/plugins/$p/bin/"
 
@@ -112,6 +114,14 @@ build_plugin() {
     build_skill "$s" "$out/dist/opencode/$p/skills/$name" opencode
     build_skill "$s" "$out/dist/codex/$p/skills/$name" codex
     [ "$(fm_get "$s/SKILL.md" invocation)" = explicit ] && build_command "$s" "$out/dist/opencode/$p/command/$name.md"
+  done
+  if [ -d "$src/hooks" ]; then
+    cp -R "$src/hooks" "$out/plugins/$p/hooks"
+  fi
+  for a in "$src"/opencode/*.ts; do
+    [ -f "$a" ] || continue
+    mkdir -p "$out/dist/opencode/$p/plugins"
+    cp "$a" "$out/dist/opencode/$p/plugins/"
   done
   for a in "$src"/agents/*.md; do
     [ -f "$a" ] || continue

@@ -6,5 +6,8 @@
     "name": "sycatle"
   },
   "repository": "https://github.com/Sycatle/senior-mode",
-  "license": "MIT"
+  "license": "MIT",
+  "network": {
+    "hosts": []
+  }
 }

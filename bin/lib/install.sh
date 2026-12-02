@@ -2,7 +2,7 @@
 # install: link the generated packages into a harness's config (ADR 0036 point 6).
 # Claude Code installs from the marketplace instead (/plugin marketplace add Sycatle/senior-mode).
 #
-#   opencode   skills, agent, command of dist/opencode/*   into ~/.config/opencode, or ./.opencode with --project
+#   opencode   skills, agent, command, plugins of dist/opencode/*   into ~/.config/opencode, or ./.opencode with --project
 #   codex      skills of dist/codex/*                       into ~/.codex/skills, or ./.codex/skills with --project
 #
 # Each entry is a symlink, so a git pull of the repository updates it. An existing entry that is not a
@@ -30,7 +30,7 @@ install_run() {
       dest=${XDG_CONFIG_HOME:-$HOME/.config}/opencode
       [ "$scope" = project ] && dest=$PWD/.opencode
       for pkg in "$root"/dist/opencode/*/; do
-        for kind in skills agent command; do
+        for kind in skills agent command plugins; do
           for item in "$pkg$kind"/*; do
             [ -e "$item" ] && install_link "$item" "$dest/$kind/$(basename "$item")"
           done

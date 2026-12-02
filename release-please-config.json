@@ -18,8 +18,19 @@
           "type": "json",
           "path": "dist/codex/senior-mode/.codex-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "plugins/senior-security/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "dist/codex/senior-security/.codex-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
-      ]
+      ],
+      "release-as": "1.0.0"
     }
   }
 }

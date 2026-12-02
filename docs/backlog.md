@@ -53,7 +53,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
   protected zones fed to the decision boundary, wider secret patterns (assignments, credentialed URLs). The
   token secret scan is in the core since batch 3: it is one of the iron laws. (`senior-mode protected` is ready;
   feeding it to the decision boundary waits for batch 8.)
-- [ ] Batch 10: release 1.0.0. Done so far: `docs/vision.md` rewritten (#975); real sessions on the sandbox
+- [x] Batch 10: release 1.0.0 (tag `senior-mode--v1.0.0`, 2026-12-02). Done so far: `docs/vision.md` rewritten (#975); real sessions on the sandbox
   (2026-12-02, local branches `proof/claude` and `proof/opencode`, ticket `clamp`): Claude Code 2.1 (11 turns,
   0.51 USD) and opencode each delivered it test-first (5 tests seen failing), with commits the hooks accepted,
   `senior-mode check` green and the ticket marked done. Both put the tests in their own commit, following the

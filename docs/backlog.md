@@ -33,7 +33,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
   self-protect are not ported.
 - [x] Batch 4a: `docs/skill-writing.md`, the house style of every v2 skill (ADR 0035 point 12), with one
   skill rewritten as its worked example.
-- [ ] Batch 4: tracker. `senior-mode ticket list|next|add|move|done` over two adapters: `docs/backlog.md`
+- [x] Batch 4: tracker. `senior-mode ticket list|next|add|move|done` over two adapters: `docs/backlog.md`
   (default) and GitHub Projects (optional, reads v1 boards). States and sizes are tool-neutral.
 - [ ] Batch 5: framing skills, explicit triggers: triage, frame, grill, spec, adr, ready, to-tickets
   (vertical slices with their blocking edges, published to the tracker).

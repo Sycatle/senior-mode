@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared helpers. Definitions only: the entry point runs the commands.
 
-VERSION=1.2.0 # x-release-please-version
+VERSION=1.3.0 # x-release-please-version
 
 die() {
   echo "senior-mode: $*" >&2

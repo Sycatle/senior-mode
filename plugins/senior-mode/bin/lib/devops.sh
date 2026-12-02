@@ -27,6 +27,12 @@ devops_release_tool() {
   fi
 }
 
+# devops_toml_version <file>: the first literal `version = "x"` of a Cargo.toml or pyproject.toml (a package's, or a
+# workspace's), empty when the version is inherited or dynamic.
+devops_toml_version() {
+  sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$1" | head -1
+}
+
 devops_workflow() {
   cat <<EOF
 # Runs the project's checks on every pull request: the status "$DEVOPS_CHECK" the ruleset requires.
@@ -106,10 +112,11 @@ devops_run() {
   else
     type=simple version=0.0.0
     if [ -f "$root/package.json" ]; then type=node version=$(jq -r '.version // "0.0.0"' "$root/package.json")
-    elif [ -f "$root/Cargo.toml" ]; then type=rust
+    elif [ -f "$root/Cargo.toml" ]; then type=rust version=$(devops_toml_version "$root/Cargo.toml")
     elif [ -f "$root/go.mod" ]; then type=go
-    elif [ -f "$root/pyproject.toml" ]; then type=python
+    elif [ -f "$root/pyproject.toml" ]; then type=python version=$(devops_toml_version "$root/pyproject.toml")
     fi
+    [ -n "$version" ] || version=0.0.0
     echo "create  release-please-config.json and .release-please-manifest.json ($type, from $version)"
     if [ "$mode" = apply ]; then
       jq -n --arg t "$type" '{"$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",

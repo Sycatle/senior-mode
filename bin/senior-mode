@@ -22,6 +22,8 @@ export SELF LIB
 . "$LIB/review.sh"
 # shellcheck source=lib/security.sh
 . "$LIB/security.sh"
+# shellcheck source=lib/devops.sh
+. "$LIB/devops.sh"
 
 usage() {
   cat <<'EOF'
@@ -31,6 +33,7 @@ senior-mode <command>
   ticket list|next|add|move       the tracker (docs/backlog.md, or the one in .senior-mode/tracker)
   review [<base>] [--harness h] [--agent a]
                                   run an agent (the reviewer) on the change in a fresh headless session
+  devops plan|apply [--local]     CI running check, CODEOWNERS, release-please, a ruleset on the default branch
   audit                           known vulnerabilities (high, critical) of the project's dependencies
   protected [<base>]              the changed files inside .senior-mode/protected; exit 1 when there is one
   setup                           install the git hooks (secrets, commit format, default branch)
@@ -49,6 +52,7 @@ case "${1:-}" in
   install) shift; install_run "$@" ;;
   ticket) shift; ticket_run "$@" ;;
   review) shift; review_run "$@" ;;
+  devops) shift; devops_run "$@" ;;
   audit) shift; audit_run "$@" ;;
   protected) shift; protected_run "$@" ;;
   setup) shift; setup_run "$@" ;;
@@ -57,5 +61,5 @@ case "${1:-}" in
   build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|ticket|review|audit|protected|setup|hook|guard|install|build|version|help" ;;
+  *) die "usage: senior-mode check|ticket|review|devops|audit|protected|setup|hook|guard|install|build|version|help" ;;
 esac

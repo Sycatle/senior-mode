@@ -18,6 +18,8 @@ export SELF LIB
 . "$LIB/guard.sh"
 # shellcheck source=lib/tracker.sh
 . "$LIB/tracker.sh"
+# shellcheck source=lib/review.sh
+. "$LIB/review.sh"
 
 usage() {
   cat <<'EOF'
@@ -25,6 +27,8 @@ senior-mode <command>
 
   check                           run the project's checks; exit 0 only when every one passes
   ticket list|next|add|move       the tracker (docs/backlog.md, or the one in .senior-mode/tracker)
+  review [<base>] [--harness h] [--agent a]
+                                  run an agent (the reviewer) on the change in a fresh headless session
   setup                           install the git hooks (secrets, commit format, default branch)
   hook commit-msg|pre-commit|pre-push
                                   run one guard, as the git hooks do
@@ -40,11 +44,12 @@ case "${1:-}" in
   check) shift; check_run "$@" ;;
   install) shift; install_run "$@" ;;
   ticket) shift; ticket_run "$@" ;;
+  review) shift; review_run "$@" ;;
   setup) shift; setup_run "$@" ;;
   hook) shift; hook_run "$@" ;;
   guard) shift; guard_run "$@" ;;
   build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|ticket|setup|hook|guard|install|build|version|help" ;;
+  *) die "usage: senior-mode check|ticket|review|setup|hook|guard|install|build|version|help" ;;
 esac

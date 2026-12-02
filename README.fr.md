@@ -19,6 +19,7 @@ claude plugin marketplace add Sycatle/senior-mode
 claude plugin install senior-mode@senior-mode
 claude plugin install senior-security@senior-mode   # modules optionnels
 claude plugin install senior-devops@senior-mode
+claude plugin install senior-legacy@senior-mode
 ```
 
 opencode ou Codex CLI, depuis un clone : `bin/senior-mode install opencode` (ou `codex`, `--project` pour
@@ -36,6 +37,8 @@ le seul dépôt courant) ; il lie aussi `senior-mode` dans `~/.local/bin`. Puis,
   (auditeurs de dépendances), `senior-mode protected` (zones qui demandent un humain).
 - **`senior-devops`** : `senior-mode devops plan|apply [--local]` : une CI qui lance `senior-mode check`,
   CODEOWNERS, release-please et un ruleset qui exige une pull request.
+- **`senior-legacy`** : reprendre un code existant : `senior-mode hotspots`, tests de caractérisation, la
+  dette en tickets, et `senior-mode ratchet` pour des métriques qui ne peuvent que s'améliorer.
 
 Chaque skill attend d'être appelé, sauf `commit` et `verify`. `senior-mode help` liste les commandes.
 

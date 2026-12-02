@@ -2,13 +2,15 @@
 # check: run the project's checks. The proof a change works is their exit codes (ADR 0035).
 #
 # The checks come from, in order:
-#   1. `.senior-mode/check`, an executable the project owns: when present, it is the only check;
-#   2. detection: package.json scripts (lint, typecheck, test), Cargo, Go, a Makefile `check` target.
+#   1. `.senior-mode/check`, an executable the project owns: when present, it replaces detection;
+#   2. detection: package.json scripts (lint, typecheck, test), Cargo, Go, a Makefile `check` target;
+# plus `senior-mode ratchet check` when the project declares metrics in `.senior-mode/ratchet`.
 # No check found is a failure: nothing would prove the change.
 
 # One check per line: "<name>\t<command>".
 check_detect() {
   local root=$1 pm=npm
+  [ -f "$root/.senior-mode/ratchet" ] && printf 'ratchet\t"%s" ratchet check\n' "$SELF"
   if [ -x "$root/.senior-mode/check" ]; then
     printf 'project\t%s\n' "./.senior-mode/check"
     return

@@ -69,7 +69,8 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 - [x] `senior-devops`: CI, ruleset, CODEOWNERS, release (framed 2026-12-02: skill + `devops plan|apply`, GitHub
   Actions or `--local`, pull request and check required without review, release-please).
-- [ ] `senior-legacy`: survey, debt, ratchet, characterize.
+- [x] `senior-legacy`: survey, debt, ratchet, characterize (skill + `hotspots`, `ratchet check|update`, the
+  ratchet runs inside `senior-mode check`).
 - [ ] `senior-ui`: shots, journeys, browser agent.
 - [ ] `senior-org`: multi-repository products, organization layer.
 - [ ] Frame devops and infra (IaC review, runbooks, rollback, post-deploy check), once the core is in

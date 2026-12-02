@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# senior-mode: the mechanical guards behind the senior-mode skills (ADR 0035).
+set -euo pipefail
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}")
+LIB=$(dirname "$SELF")/lib
+export SELF LIB
+
+# shellcheck source=lib/common.sh
+. "$LIB/common.sh"
+# shellcheck source=lib/check.sh
+. "$LIB/check.sh"
+# shellcheck source=lib/build.sh
+. "$LIB/build.sh"
+# shellcheck source=lib/install.sh
+. "$LIB/install.sh"
+
+usage() {
+  cat <<'EOF'
+senior-mode <command>
+
+  check                           run the project's checks; exit 0 only when every one passes
+  install opencode|codex [--project]
+                                  link the senior-mode skills, agents and commands into that harness
+  build [--check]                 (senior-mode repository) generate the harness packages from src/
+  version                         print the version
+EOF
+}
+
+case "${1:-}" in
+  check) shift; check_run "$@" ;;
+  install) shift; install_run "$@" ;;
+  build) shift; build_run "$@" ;;
+  version | --version) echo "$VERSION" ;;
+  help | -h | --help) usage ;;
+  *) die "usage: senior-mode check|install|build|version|help" ;;
+esac

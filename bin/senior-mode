@@ -10,19 +10,28 @@ export SELF LIB
 . "$LIB/common.sh"
 # shellcheck source=lib/check.sh
 . "$LIB/check.sh"
+# shellcheck source=lib/build.sh
+. "$LIB/build.sh"
+# shellcheck source=lib/install.sh
+. "$LIB/install.sh"
 
 usage() {
   cat <<'EOF'
 senior-mode <command>
 
-  check      run the project's checks; exit 0 only when every one passes
-  version    print the version
+  check                           run the project's checks; exit 0 only when every one passes
+  install opencode|codex [--project]
+                                  link the senior-mode skills, agents and commands into that harness
+  build [--check]                 (senior-mode repository) generate the harness packages from src/
+  version                         print the version
 EOF
 }
 
 case "${1:-}" in
   check) shift; check_run "$@" ;;
+  install) shift; install_run "$@" ;;
+  build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|version|help" ;;
+  *) die "usage: senior-mode check|install|build|version|help" ;;
 esac

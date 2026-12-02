@@ -18,7 +18,7 @@ v2 is being rebuilt: framing and plan in `docs/adr/0035-*.md`, `docs/adr/0036-*.
   `guard.sh`: the non-negotiable guards (`setup` git hooks, `hook`, `guard bash` for harness hooks, the
   secret scan with `secret-patterns`). `build.sh`: `build` (src/ to every harness package, `--check` for drift). `install.sh`: `install`
   (symlinks of `dist/` into opencode or Codex).
-- `src/<plugin>/`: the one source: `plugin.json`, `skills/<name>/SKILL.md` (frontmatter `invocation: auto|explicit`),
+- `src/<plugin>/` (style: `docs/skill-writing.md`): the one source: `plugin.json`, `skills/<name>/SKILL.md` (frontmatter `invocation: auto|explicit`),
   `agents/<name>.md` (frontmatter `access: read|write`), `hooks/hooks.json` (Claude Code, tmrw),
   `opencode/<name>.ts` (opencode plugins).
 - Generated, never edited by hand: `plugins/` and `.claude-plugin/marketplace.json` (Claude Code, also read by

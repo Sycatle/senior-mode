@@ -35,7 +35,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
   skill rewritten as its worked example.
 - [x] Batch 4: tracker. `senior-mode ticket list|next|add|move|done` over two adapters: `docs/backlog.md`
   (default) and GitHub Projects (optional, reads v1 boards). States and sizes are tool-neutral.
-- [ ] Batch 5: framing skills, explicit triggers: triage, frame, grill, spec, adr, ready, to-tickets
+- [x] Batch 5: framing skills, explicit triggers: triage, frame, grill, spec, adr, ready, to-tickets
   (vertical slices with their blocking edges, published to the tracker).
 - [ ] Batch 6: delivery skills: tdd (explicit), commit and verify (automatic), review with the reviewer
   agent in a fresh context (native subagent, else `claude -p`, `opencode run` or `codex exec`).

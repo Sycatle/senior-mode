@@ -26,7 +26,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 ### Phase 2: core
 
-- [ ] Batch 3: guards, the non-negotiable only. `setup` installs git hooks (`commit-msg`: Conventional
+- [x] Batch 3: guards, the non-negotiable only. `setup` installs git hooks (`commit-msg`: Conventional
   Commits; `pre-push`: no direct push to the default branch), modules add theirs (`pre-commit`: secret
   scan). Harness hooks generated where they exist (Claude `PreToolUse`, opencode `tool.execute.before`,
   `tmrw`), calling the same CLI. Nothing else blocks: v1's brief-guard, frame-guard, proof and
@@ -48,8 +48,9 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 ### Phase 3: `senior-security` and 1.0.0
 
-- [ ] Batch 9: `senior-security`: secret scan (`pre-commit`), dependency audit (in `check`), the security
-  agent (fresh context), protected zones fed to the decision boundary.
+- [ ] Batch 9: `senior-security`: dependency audit (in `check`), the security agent (fresh context),
+  protected zones fed to the decision boundary, wider secret patterns (assignments, credentialed URLs). The
+  token secret scan is in the core since batch 3: it is one of the iron laws.
 - [ ] Batch 10: release 1.0.0. One real session per harness on `senior-mode-sandbox` (frame a toy ticket,
   deliver it, review it), recorded in the release pull request; `docs/vision.md` rewritten; marketplace
   published.

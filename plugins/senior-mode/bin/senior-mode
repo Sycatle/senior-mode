@@ -14,12 +14,18 @@ export SELF LIB
 . "$LIB/build.sh"
 # shellcheck source=lib/install.sh
 . "$LIB/install.sh"
+# shellcheck source=lib/guard.sh
+. "$LIB/guard.sh"
 
 usage() {
   cat <<'EOF'
 senior-mode <command>
 
   check                           run the project's checks; exit 0 only when every one passes
+  setup                           install the git hooks (secrets, commit format, default branch)
+  hook commit-msg|pre-commit|pre-push
+                                  run one guard, as the git hooks do
+  guard bash [--command <cmd>]    refuse a shell command that breaks a guard (exit 2); for harness hooks
   install opencode|codex [--project]
                                   link the senior-mode skills, agents and commands into that harness
   build [--check]                 (senior-mode repository) generate the harness packages from src/
@@ -30,8 +36,11 @@ EOF
 case "${1:-}" in
   check) shift; check_run "$@" ;;
   install) shift; install_run "$@" ;;
+  setup) shift; setup_run "$@" ;;
+  hook) shift; hook_run "$@" ;;
+  guard) shift; guard_run "$@" ;;
   build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|install|build|version|help" ;;
+  *) die "usage: senior-mode check|setup|hook|guard|install|build|version|help" ;;
 esac

@@ -1,6 +1,6 @@
 {
   "name": "senior-mode",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review.",
   "author": {
     "name": "sycatle"

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.2.0...senior-mode--v1.3.0) (2026-12-02)
+
+
+### Features
+
+* **ui:** the senior-ui module ([ab88a16](https://github.com/Sycatle/senior-mode/commit/ab88a16dd784f7b49ce921234f889fd77fb86402))
+
 ## [1.2.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.1.0...senior-mode--v1.2.0) (2026-12-02)
 
 

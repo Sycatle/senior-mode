@@ -1,6 +1,6 @@
 {
   "name": "senior-security",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "description": "Security for senior-mode: a security review in a fresh context, the dependency audit and protected zones that need a human.",
   "author": {
     "name": "sycatle"

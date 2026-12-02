@@ -4,14 +4,14 @@
   "bump-minor-pre-major": true,
   "tag-separator": "--",
   "packages": {
-    "plugins/senior-mode": {
-      "initial-version": "0.1.0",
+    ".": {
       "component": "senior-mode",
       "include-component-in-tag": true,
       "extra-files": [
+        "bin/lib/common.sh",
         {
           "type": "json",
-          "path": ".claude-plugin/plugin.json",
+          "path": "plugins/senior-mode/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
         }
       ]

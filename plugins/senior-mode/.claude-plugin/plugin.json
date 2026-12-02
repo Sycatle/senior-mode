@@ -1,20 +1,10 @@
 {
   "name": "senior-mode",
   "version": "0.9.0",
-  "description": "Makes AI-assisted coding work like a senior engineering team: framing, specs and ADRs, TDD, atomic commits, a GitHub Projects roadmap, required reviews and bounded autonomous agents.",
+  "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review. Being rebuilt as v2; v1 is the tag senior-mode--v0.9.0.",
   "author": {
     "name": "sycatle"
   },
-  "homepage": "https://github.com/Sycatle/senior-mode/tree/main/docs/guide",
   "repository": "https://github.com/Sycatle/senior-mode",
-  "license": "MIT",
-  "keywords": [
-    "workflow",
-    "tdd",
-    "adr",
-    "specs",
-    "github-projects",
-    "agents",
-    "ci"
-  ]
+  "license": "MIT"
 }

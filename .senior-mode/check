@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# This repository's checks: ShellCheck on every script, then every test.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+sc() {
+  if command -v shellcheck >/dev/null; then shellcheck "$@"; else uvx --quiet --from shellcheck-py shellcheck "$@"; fi
+}
+
+mapfile -d '' scripts < <(git ls-files -z --cached --others --exclude-standard \
+  'bin/senior-mode' '.senior-mode/check' 'tests/test-*.sh')
+sc -x "${scripts[@]}"
+
+status=0
+for t in tests/test-*.sh; do
+  "$t" || status=1
+done
+exit "$status"

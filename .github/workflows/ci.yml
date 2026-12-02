@@ -9,6 +9,13 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bin/senior-mode check
+
   plugin:
     name: Plugin manifests
     runs-on: ubuntu-latest
@@ -20,29 +27,3 @@ jobs:
       - run: npm install --global @anthropic-ai/claude-code
       - run: claude plugin validate --strict .
       - run: claude plugin validate --strict plugins/senior-mode
-
-  scripts:
-    name: Scripts
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: shellcheck
-        run: .github/scripts/shellcheck.sh
-      - name: tests
-        run: |
-          status=0
-          for t in $(git ls-files '*/test-*.sh'); do "$t" || status=1; done
-          exit "$status"
-
-  commits:
-    name: Conventional Commits
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - run: >-
-          git log --format=%s
-          ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
-          | plugins/senior-mode/templates/githooks/commit-msg --subjects

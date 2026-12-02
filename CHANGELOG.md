@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.0.0...senior-mode--v1.0.0) (2026-12-02)
+
+
+### Features
+
+* **devops:** the senior-devops module ([fd80e23](https://github.com/Sycatle/senior-mode/commit/fd80e23cb4d773a4ff5101f4dd871675e91f98c2))
+
+
+### Bug Fixes
+
+* **devops:** start release-please from a Rust or Python project's version ([4bbc61a](https://github.com/Sycatle/senior-mode/commit/4bbc61a3ec96b62169c82fc9d291f7e57728cb60))
+* **devops:** work on GitHub Free private repositories ([42517aa](https://github.com/Sycatle/senior-mode/commit/42517aabb6cc52baafe90450cd43abcd4504e63c))
+* **install:** put the CLI on the PATH for opencode and Codex ([05db8ea](https://github.com/Sycatle/senior-mode/commit/05db8eae43c519864748969a06b441e0fc2d79e1))
+
 ## [1.0.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v0.9.0...senior-mode--v1.0.0) (2026-12-02)
 
 

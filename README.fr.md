@@ -4,7 +4,8 @@
 
 La rigueur d'une équipe d'ingénieurs seniors pour les agents de code : cadrage, tickets, specs et ADR,
 TDD, commits, vérification, revue et sécurité. Il marche dans tout harness qui lit les Agent Skills et
-exploite chacun à fond : Claude Code, opencode, Codex CLI et Tomorrow Code.
+exploite chacun à fond : Claude Code, opencode et Tomorrow Code. Un paquet Codex CLI est aussi généré,
+mais pas éprouvé en session réelle.
 
 senior-mode ne fait pas tourner vos agents : l'autonomie appartient au harness.
 

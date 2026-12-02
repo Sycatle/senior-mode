@@ -25,8 +25,10 @@ served the autonomy that leaves. The owner framed the v2 delivery on 2026-12-02.
 6. **Generated packages are committed** (`plugins/` for the Claude marketplace, `dist/opencode`,
    `dist/codex`); `check` fails on drift from the source. `senior-mode install <harness>` links them.
 7. **Proof:** each pull request runs `check` locally (CLI tests, package drift, ShellCheck). Before each release,
-   one real session per harness (`claude -p`, `opencode run`, `codex exec`, `tmrw -p` when available)
-   on `senior-mode-sandbox`, recorded in the release pull request. The sandbox is reset for v2: v1
+   one real session per harness (`claude -p`, `opencode run`, `tmrw -p` when available) on
+   `senior-mode-sandbox`, recorded in the release pull request. Codex CLI is not installed on the owner's
+   machines (decision of 2026-12-02): its package is generated and covered by the build tests, and stated
+   as unproven. The sandbox is reset for v2: v1
    config removed, a `docs/backlog.md` of three toy tickets.
 8. **No GitHub CI** (decision of 2026-12-02: Actions is locked on the account). `senior-mode check`, run
    locally, is the merge guard. release-please keeps its config and runs locally

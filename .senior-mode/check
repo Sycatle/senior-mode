@@ -10,6 +10,7 @@ sc() {
 mapfile -d '' scripts < <(git ls-files -z --cached --others --exclude-standard \
   'bin/senior-mode' '.senior-mode/check' 'tests/test-*.sh')
 sc -x "${scripts[@]}"
+bin/senior-mode build --check
 
 status=0
 for t in tests/test-*.sh; do

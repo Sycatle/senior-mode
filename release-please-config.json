@@ -13,6 +13,11 @@
           "type": "json",
           "path": "plugins/senior-mode/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "dist/codex/senior-mode/.codex-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

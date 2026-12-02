@@ -3,7 +3,7 @@
   "owner": {
     "name": "sycatle"
   },
-  "description": "senior-mode and its companion plugins.",
+  "description": "senior-mode and its modules.",
   "plugins": [
     {
       "name": "senior-mode",

@@ -82,6 +82,11 @@ expect "still installs the hooks" 0 grep -q '^# senior-mode hook' .git/hooks/pre
 rm "$GH_LOG.private" "$GH_LOG.free"
 
 sandbox
+printf '[workspace]\nmembers = ["a"]\n\n[workspace.package]\nversion = "0.4.2"\nedition = "2021"\n' >Cargo.toml
+expect "a Rust workspace" 0 "$SM" devops plan --local
+contains "releases from its version" "(rust, from 0.4.2)"
+
+sandbox
 mkdir .changeset
 expect "another release tool is kept" 0 env PATH="$PATH" "$SM" devops plan --local
 contains "and named" "keep    release: changesets"

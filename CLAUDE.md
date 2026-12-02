@@ -20,7 +20,7 @@ v2 is being rebuilt: framing and plan in `docs/adr/0035-*.md`, `docs/adr/0036-*.
   Project, one tool-neutral view). `review.sh`: `review` (an agent in a fresh headless session: claude,
   opencode or codex). `security.sh`: `audit` (dependency auditors), `protected` (`.senior-mode/protected`).
   `devops.sh`: `devops plan|apply` (CI, CODEOWNERS, release-please, ruleset). `legacy.sh`: `hotspots`, `ratchet`.
-  `ui.sh`: `shots` (Playwright CLI).
+  `ui.sh`: `shots` (Playwright CLI). `org.sh`: `org` (the repositories of `.senior-mode/product`).
   `build.sh`: `build` (src/ to every harness package, `--check` for drift). `install.sh`: `install`
   (symlinks of `dist/` into opencode or Codex).
 - `src/<plugin>/` (style: `docs/skill-writing.md`): the one source: `plugin.json`, `skills/<name>/SKILL.md` (frontmatter `invocation: auto|explicit`),

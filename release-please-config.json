@@ -59,6 +59,16 @@
           "type": "json",
           "path": "dist/codex/senior-ui/.codex-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "plugins/senior-org/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "dist/codex/senior-org/.codex-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

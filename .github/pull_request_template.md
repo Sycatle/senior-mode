@@ -1,22 +1,7 @@
-Closes #
-
 ## What and why
 
-<!-- What changes for the user, and why. One short paragraph. -->
+<!-- What changes, and why. The backlog line it ticks, if any. -->
 
-## Checklist
+## Proof
 
-- [ ] The pull request closes an issue (`Closes #` above).
-- [ ] I ran `plugins/senior-mode/bin/senior-mode check` and it is green.
-- [ ] Behaviour changes have a test, and a bug fix has a regression test.
-- [ ] The spec, the docs or an ADR follow a change of behaviour or a new decision.
-- [ ] Commits are atomic Conventional Commits.
-
-## `check` summary
-
-<!-- Paste the end of the output of `senior-mode check`. From a fork, a maintainer reads the diff, then reruns
-the check on your head commit and publishes the status (CONTRIBUTING.md). -->
-
-```text
-
-```
+<!-- `bin/senior-mode check` is green. Anything else you ran to see it work. -->

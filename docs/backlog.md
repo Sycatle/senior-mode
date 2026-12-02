@@ -67,7 +67,8 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 ### 1.x: modules, one per release
 
-- [ ] `senior-devops`: CI, ruleset, CODEOWNERS, release.
+- [x] `senior-devops`: CI, ruleset, CODEOWNERS, release (framed 2026-12-02: skill + `devops plan|apply`, GitHub
+  Actions or `--local`, pull request and check required without review, release-please).
 - [ ] `senior-legacy`: survey, debt, ratchet, characterize.
 - [ ] `senior-ui`: shots, journeys, browser agent.
 - [ ] `senior-org`: multi-repository products, organization layer.

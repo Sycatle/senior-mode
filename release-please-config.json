@@ -29,6 +29,16 @@
           "type": "json",
           "path": "dist/codex/senior-security/.codex-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "plugins/senior-devops/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "dist/codex/senior-devops/.codex-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ],
       "release-as": "1.0.0"

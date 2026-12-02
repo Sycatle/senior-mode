@@ -6,6 +6,11 @@
   "description": "senior-mode and its modules.",
   "plugins": [
     {
+      "name": "senior-devops",
+      "source": "./plugins/senior-devops",
+      "description": "DevOps for senior-mode: a CI that runs the project's checks, CODEOWNERS, release-please and a ruleset on the default branch."
+    },
+    {
       "name": "senior-mode",
       "source": "./plugins/senior-mode",
       "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review."

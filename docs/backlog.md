@@ -17,7 +17,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 - [x] Batch 1: delete v1 (`plugins/senior-mode`, `tests/`, `evals/`, v1 `.github/scripts`) and lay out v2:
   `src/<plugin>/{skills,agents,hooks}` as the one source, `bin/senior-mode` and `bin/lib/`, `tests/`,
-  `.claude-plugin/marketplace.json`. `check` = ShellCheck and CLI tests. (`src/` comes with batch 2.) `ci.yml` runs `check`;
+  `.claude-plugin/marketplace.json`. `check` = ShellCheck and CLI tests. (`src/` comes with batch 2.) No GitHub CI: `check` is the local guard;
   release-please at the root (`release-as: 1.0.0` comes with batch 10). `CLAUDE.md` (80 lines max) and the READMEs rewritten for v2.
 - [ ] Batch 2: `build`. Settle each target's format first (opencode skills, agents, commands and JS
   plugin; Codex skills, AGENTS.md and config; Claude plugin; `tomorrow.*` fields), then generate

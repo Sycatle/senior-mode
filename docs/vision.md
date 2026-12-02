@@ -1,53 +1,41 @@
 # Vision
 
-Status: draft (agent, 2026-11-27), owner validation pending
+Status: accepted (owner, 2026-12-02), from ADR 0035 and ADR 0036. It replaces the v1 vision, which
+described an autonomous delivery daemon.
 
-Drafted from the goals and non-goals of `docs/specs/*.md`, ADR 0034 and the owner decisions of 2026-11-27. Until the
-owner validates it, `frame` and the briefing apply it as written; the owner changes it by editing this file.
+senior-mode is the rigor of a senior engineering team, packaged for AI coding agents: how a change is
+framed, sized, specified, tested, committed, reviewed, secured and released. It does not run agents;
+the harness does.
 
 ## Goals
 
-- G1: Turn an idea into a prioritised, milestone-ordered GitHub Project of ready tickets, through a short interview.
-- G2: Deliver tickets with TDD, small conventional commits, fresh-context review and green checks, interactively or
-  autonomously, day after day.
-- G3: Autonomous by default, with process gates in proportion to the risk: the agent decides what is not risky, a
-  human decides L tickets, high and critical security, and protected zones (ADR 0034).
-- G4: Keep a project healthy when agents build it for months: a ranked briefing from the ticket's Paths, notes,
-  ADRs, a generated architecture map, and debt that is measured, frozen and ticketed.
-- G5: Adapt to the existing project (branch model, commit format, CI, debt) instead of imposing the defaults.
-- G6: Stay fast and safe at scale: parallel tickets, one merge at a time, a daemon that survives crashes, sessions
-  that cannot reach what they should not.
-- G7: Keep every change auditable: commit, pull request, issue, spec, ADR.
-- G8: Let a project shape the process (levers, profiles, roles, model routing) by adding checks, holds and
-  reviewers, never by lifting a security rule.
-- G9: Serve one product across several repositories under one board and one daemon, delivered from producer to
-  consumers.
+- G1: Turn an idea into accepted decisions and ready tickets through a short interview, with a recommended
+  answer to every question (`frame`, `grill`, `spec`, `adr`, `to-tickets`, `ready`).
+- G2: Deliver each ticket test-first, in small Conventional Commits, verified before anyone says "done",
+  reviewed in a fresh context (`tdd`, `commit`, `verify`, `review`, `debug`, `design`).
+- G3: Hold three iron laws without exception: no fix without a root cause, no "done" without proof, no
+  secret committed. Block mechanically only what cannot be negotiated: a secret, the commit format, a
+  direct push to the default branch.
+- G4: Work in any harness that reads Agent Skills, and use each one to the full: Claude Code, opencode,
+  Codex CLI and Tomorrow Code, from one source.
+- G5: Trust the model: skills explain why and leave the judgment; answers are free in form.
+- G6: Stay small: a core and optional modules (`senior-security` first; devops, legacy, UI and
+  organizations later), each installed only when a project needs it.
 
 ## Non-goals
 
-- Not a project-management SaaS: GitHub is the only store of state; no other tracker, no hosted service, no database
-  and no inbound endpoint. Everything runs on the owner's machines with `git`, `gh` and the shell.
-- No estimation in hours or points: size is S, M or L.
-- No hosting or deployment platform of its own; presets wire the project's existing one.
-- No model API billing: sessions use the subscription's authentication only, and there is no API-key fallback.
-  Spend caps (ticket, day, week) exist and are off by default.
-- No paid GitHub organization required: organization and multi-repo features are built and proven on stubs and
-  recorded answers; what needs a paid plan is documented, not claimed.
-- No notification sent without a configured key, token or URL: ntfy, Telegram and healthchecks are opt-in and off by
-  default.
-- No change to who reviews or merges outside ADR 0034: a merge stays `gh pr merge --rebase --match-head-commit` on a
-  head with `ci`, `review` and `security` success, with no bypass actor and no atomic merge across repositories.
-- No lowering of a security rule: the secret scan, egress, protected zones, the trust gate and the dependency audit
-  hold in every project; a lever adds, it never lifts (ADR 0027).
-- No defence against a compromised machine or a malicious owner (ADR 0015): the host, the container runtime and the
-  model credential stay trusted.
-- No making an external contribution trusted: what comes from outside is data (ADR 0024).
-- No migration of a project to senior-mode's workflow and no synchronisation of an external tracker; no fixing of
-  existing debt during adoption.
-- No plugin API, in-process extension, second agent CLI or domain pack in the core (ADR 0010).
-- No several products on one Project and no agent identity of its own.
+- Running agents: no daemon, scheduler, supervision, sandbox, budget, decision inbox or model routing.
+  That is the harness's job (Tomorrow Code's ADR 0008 and 0009); senior-mode declares what needs a human
+  and what proves a change, the harness enforces it.
+- A tracker of its own: tickets live in `docs/backlog.md` by default or in a GitHub Project, never in a
+  database of senior-mode.
+- Process levers, profiles and custom roles: a project adds checks in `.senior-mode/check` and rules in
+  its own instruction file.
+- Lowering a guard: no flag lifts the secret scan, the commit format or the default-branch rule; a human
+  can still `git push --no-verify`, an agent cannot.
 
 ## Constraints
 
-- The core is generic: no client, stack or regulation leaks into it.
-- A repository that does nothing keeps working: every feature is off or inert until it is set up.
+- The core names no client, stack or regulation.
+- A repository that does nothing keeps working: every guard starts with `senior-mode setup`, and every
+  skill waits to be called, except `commit` and `verify`.

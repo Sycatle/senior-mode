@@ -5,6 +5,9 @@
 #   opencode   skills, agent, command, plugins of dist/opencode/*   into ~/.config/opencode, or ./.opencode with --project
 #   codex      skills of dist/codex/*                       into ~/.codex/skills, or ./.codex/skills with --project
 #
+#   both       the CLI itself into ~/.local/bin (or $XDG_BIN_HOME): the skills call `senior-mode`, and only
+#              Claude Code puts a plugin's bin/ on the PATH.
+#
 # Each entry is a symlink, so a git pull of the repository updates it. An existing entry that is not a
 # symlink is never replaced.
 
@@ -18,6 +21,16 @@ install_link() {
   mkdir -p "$(dirname "$link")"
   ln -sfn "$target" "$link"
   echo "link  $link"
+}
+
+# install_cli <root>: the CLI on the PATH, as a link to this checkout's bin/senior-mode.
+install_cli() {
+  local bin=${XDG_BIN_HOME:-$HOME/.local/bin}
+  install_link "$1/bin/senior-mode" "$bin/senior-mode"
+  case ":$PATH:" in
+    *":$bin:"*) ;;
+    *) echo "note  $bin is not on your PATH: add it, so the skills find senior-mode" ;;
+  esac
 }
 
 install_run() {
@@ -46,5 +59,6 @@ install_run() {
       ;;
     *) die "usage: senior-mode install opencode|codex [--project]" ;;
   esac
+  install_cli "$root"
   return 0
 }

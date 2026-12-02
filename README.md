@@ -22,7 +22,8 @@ claude plugin install senior-devops@senior-mode
 ```
 
 opencode or Codex CLI, from a clone: `bin/senior-mode install opencode` (or `codex`, `--project` for the
-current repository only). Then, in each repository: `senior-mode setup` installs the git hooks.
+current repository only); it also links `senior-mode` into `~/.local/bin`. Then, in each repository:
+`senior-mode setup` installs the git hooks.
 
 ## What you get
 

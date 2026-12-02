@@ -1,6 +1,6 @@
 {
   "name": "senior-devops",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "DevOps for senior-mode: a CI that runs the project's checks, CODEOWNERS, release-please and a ruleset on the default branch.",
   "author": {
     "name": "sycatle"

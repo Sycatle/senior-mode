@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.1.0...senior-mode--v1.2.0) (2026-12-02)
+
+
+### Features
+
+* **legacy:** the senior-legacy module ([95952f8](https://github.com/Sycatle/senior-mode/commit/95952f8197fae733c0b5640db3bfecab27f132fe))
+
 ## [1.1.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.0.0...senior-mode--v1.1.0) (2026-12-02)
 
 

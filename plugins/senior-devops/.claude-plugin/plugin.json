@@ -1,0 +1,13 @@
+{
+  "name": "senior-devops",
+  "version": "1.0.0",
+  "description": "DevOps for senior-mode: a CI that runs the project's checks, CODEOWNERS, release-please and a ruleset on the default branch.",
+  "author": {
+    "name": "sycatle"
+  },
+  "repository": "https://github.com/Sycatle/senior-mode",
+  "license": "MIT",
+  "network": {
+    "hosts": []
+  }
+}

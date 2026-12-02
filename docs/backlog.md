@@ -39,7 +39,7 @@ Everything below this section is v1 history. One batch = one pull request, merge
   (vertical slices with their blocking edges, published to the tracker).
 - [x] Batch 6: delivery skills: tdd (explicit), commit and verify (automatic), review with the reviewer
   agent in a fresh context (native subagent, else `claude -p`, `opencode run` or `codex exec`).
-- [ ] Batch 6b: engineering skills, explicit: debug (reproduce, root cause, regression test, then fix)
+- [x] Batch 6b: engineering skills, explicit: debug (reproduce, root cause, regression test, then fix)
   and design (deep modules, interfaces, seams, architecture improvement).
 - [ ] Batch 7: status, docs, retro, over the tracker.
 - [ ] Batch 8: `tmrw` fields: method (replaces the built-in one), `proofs: senior-mode check`, the decision

@@ -1,0 +1,13 @@
+{
+  "name": "senior-ui",
+  "version": "1.2.0",
+  "description": "User interfaces for senior-mode: journeys as end-to-end tests, screenshots at every width and theme, accessibility, and a browser agent.",
+  "author": {
+    "name": "sycatle"
+  },
+  "repository": "https://github.com/Sycatle/senior-mode",
+  "license": "MIT",
+  "network": {
+    "hosts": []
+  }
+}

@@ -71,7 +71,8 @@ Everything below this section is v1 history. One batch = one pull request, merge
   Actions or `--local`, pull request and check required without review, release-please).
 - [x] `senior-legacy`: survey, debt, ratchet, characterize (skill + `hotspots`, `ratchet check|update`, the
   ratchet runs inside `senior-mode check`).
-- [ ] `senior-ui`: shots, journeys, browser agent.
+- [x] `senior-ui`: shots, journeys, browser agent (skill `ui`, agent `browser`, `senior-mode shots` through the
+  Playwright CLI).
 - [ ] `senior-org`: multi-repository products, organization layer.
 - [ ] Frame devops and infra (IaC review, runbooks, rollback, post-deploy check), once the core is in
   daily use.

@@ -24,6 +24,11 @@
       "name": "senior-security",
       "source": "./plugins/senior-security",
       "description": "Security for senior-mode: a security review in a fresh context, the dependency audit and protected zones that need a human."
+    },
+    {
+      "name": "senior-ui",
+      "source": "./plugins/senior-ui",
+      "description": "User interfaces for senior-mode: journeys as end-to-end tests, screenshots at every width and theme, accessibility, and a browser agent."
     }
   ]
 }

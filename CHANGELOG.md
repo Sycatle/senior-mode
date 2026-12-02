@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.3.0...senior-mode--v1.4.0) (2026-12-02)
+
+
+### Features
+
+* **org:** the senior-org module ([0b452c0](https://github.com/Sycatle/senior-mode/commit/0b452c00ec2cb6d9d7e2d7af3237ab0e1e9ec96a))
+
 ## [1.3.0](https://github.com/Sycatle/senior-mode/compare/senior-mode--v1.2.0...senior-mode--v1.3.0) (2026-12-02)
 
 

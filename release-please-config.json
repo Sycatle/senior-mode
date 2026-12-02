@@ -9,6 +9,7 @@
       "include-component-in-tag": true,
       "extra-files": [
         "bin/lib/common.sh",
+        "plugins/senior-mode/bin/lib/common.sh",
         {
           "type": "json",
           "path": "plugins/senior-mode/.claude-plugin/plugin.json",

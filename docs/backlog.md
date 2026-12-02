@@ -1,8 +1,66 @@
 # Backlog
 
-Framed on 2026-11-21, re-framed the same evening. senior-mode is the working method of a top-tier
-engineering team in the age of AI agents, packaged as a plugin. It is generic: no client, stack or
-regulation leaks into its core.
+## v2 (framed 2026-12-02, ADR 0035 and 0036)
+
+Everything below this section is v1 history. One batch = one pull request, merged on a green `check`.
+
+### Phase 0: clean up (no pull request)
+
+- [ ] Stop the v1 `serve` daemons and crons on sya-dev-01 (unreachable on 2026-12-02; none run locally).
+- [ ] Close the 97 open issues as not planned, with a comment citing ADR 0035; close Project 3; delete
+  Projects 5 and 6.
+- [ ] Delete every branch (local and remote) and worktree but `main`.
+- [ ] Reset `senior-mode-sandbox`: remove its v1 config, add a `docs/backlog.md` of three toy tickets.
+
+### Phase 1: skeleton
+
+- [ ] Batch 1: delete v1 (`plugins/senior-mode`, `tests/`, `evals/`, v1 `.github/scripts`) and lay out v2:
+  `src/<plugin>/{skills,agents,hooks}` as the one source, `bin/senior-mode` and `bin/lib/`, `tests/`,
+  `.claude-plugin/marketplace.json`. `check` = ShellCheck and CLI tests. `ci.yml` runs `check`;
+  release-please set for 1.0.0. `CLAUDE.md` (80 lines max) and the READMEs rewritten for v2.
+- [ ] Batch 2: `build`. Settle each target's format first (opencode skills, agents, commands and JS
+  plugin; Codex skills, AGENTS.md and config; Claude plugin; `tomorrow.*` fields), then generate
+  `plugins/<plugin>`, `dist/opencode`, `dist/codex`. `check` fails on drift. `install opencode|codex`
+  links the packages into the user or project config.
+
+### Phase 2: core
+
+- [ ] Batch 3: guards, the non-negotiable only. `setup` installs git hooks (`commit-msg`: Conventional
+  Commits; `pre-push`: no direct push to the default branch), modules add theirs (`pre-commit`: secret
+  scan). Harness hooks generated where they exist (Claude `PreToolUse`, opencode `tool.execute.before`,
+  `tmrw`), calling the same CLI. Nothing else blocks: v1's brief-guard, frame-guard, proof and
+  self-protect are not ported.
+- [ ] Batch 4a: `docs/skill-writing.md`, the house style of every v2 skill (ADR 0035 point 12), with one
+  skill rewritten as its worked example.
+- [ ] Batch 4: tracker. `senior-mode ticket list|next|add|move|done` over two adapters: `docs/backlog.md`
+  (default) and GitHub Projects (optional, reads v1 boards). States and sizes are tool-neutral.
+- [ ] Batch 5: framing skills, explicit triggers: triage, frame, grill, spec, adr, ready, to-tickets
+  (vertical slices with their blocking edges, published to the tracker).
+- [ ] Batch 6: delivery skills: tdd (explicit), commit and verify (automatic), review with the reviewer
+  agent in a fresh context (native subagent, else `claude -p`, `opencode run` or `codex exec`).
+- [ ] Batch 6b: engineering skills, explicit: debug (reproduce, root cause, regression test, then fix)
+  and design (deep modules, interfaces, seams, architecture improvement).
+- [ ] Batch 7: status, docs, retro, over the tracker.
+- [ ] Batch 8: `tmrw` fields: method (replaces the built-in one), `proofs: senior-mode check`, the decision
+  boundary (L, high and critical security, protected zones, irreversible). Depends on `tmrw`'s open
+  `tomorrow.*` spec (its slice 5): agree the field names there first.
+
+### Phase 3: `senior-security` and 1.0.0
+
+- [ ] Batch 9: `senior-security`: secret scan (`pre-commit`), dependency audit (in `check`), the security
+  agent (fresh context), protected zones fed to the decision boundary.
+- [ ] Batch 10: release 1.0.0. One real session per harness on `senior-mode-sandbox` (frame a toy ticket,
+  deliver it, review it), recorded in the release pull request; `docs/vision.md` rewritten; marketplace
+  published.
+
+### 1.x: modules, one per release
+
+- [ ] `senior-devops`: CI, ruleset, CODEOWNERS, release.
+- [ ] `senior-legacy`: survey, debt, ratchet, characterize.
+- [ ] `senior-ui`: shots, journeys, browser agent.
+- [ ] `senior-org`: multi-repository products, organization layer.
+- [ ] Frame devops and infra (IaC review, runbooks, rollback, post-deploy check), once the core is in
+  daily use.
 
 ## Principles (re-framing)
 

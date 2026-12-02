@@ -17,6 +17,7 @@ expect "a bad option fails" 1 "$SM" hotspots --period
 # ratchet
 sandbox
 mkdir -p .senior-mode
+# shellcheck disable=SC2016 # the ratchet command expands later, in its own shell
 printf 'warnings\tcat warnings.txt\ncoverage\techo "coverage: $(cat cov.txt)%%"\tup\n' >.senior-mode/ratchet
 echo 12 >warnings.txt && echo 61.5 >cov.txt
 expect "check without a baseline fails" 1 "$SM" ratchet check

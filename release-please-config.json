@@ -39,6 +39,16 @@
           "type": "json",
           "path": "dist/codex/senior-devops/.codex-plugin/plugin.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "plugins/senior-legacy/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "dist/codex/senior-legacy/.codex-plugin/plugin.json",
+          "jsonpath": "$.version"
         }
       ]
     }

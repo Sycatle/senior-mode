@@ -24,6 +24,8 @@ export SELF LIB
 . "$LIB/security.sh"
 # shellcheck source=lib/devops.sh
 . "$LIB/devops.sh"
+# shellcheck source=lib/legacy.sh
+. "$LIB/legacy.sh"
 
 usage() {
   cat <<'EOF'
@@ -34,6 +36,8 @@ senior-mode <command>
   review [<base>] [--harness h] [--agent a]
                                   run an agent (the reviewer) on the change in a fresh headless session
   devops plan|apply [--local]     CI running check, CODEOWNERS, release-please, a ruleset on the default branch
+  hotspots [--since d] [-n N]     the files changed most often, with their size
+  ratchet check|update            metrics of .senior-mode/ratchet that may only get better
   audit                           known vulnerabilities (high, critical) of the project's dependencies
   protected [<base>]              the changed files inside .senior-mode/protected; exit 1 when there is one
   setup                           install the git hooks (secrets, commit format, default branch)
@@ -53,6 +57,8 @@ case "${1:-}" in
   ticket) shift; ticket_run "$@" ;;
   review) shift; review_run "$@" ;;
   devops) shift; devops_run "$@" ;;
+  hotspots) shift; hotspots_run "$@" ;;
+  ratchet) shift; ratchet_run "$@" ;;
   audit) shift; audit_run "$@" ;;
   protected) shift; protected_run "$@" ;;
   setup) shift; setup_run "$@" ;;
@@ -61,5 +67,5 @@ case "${1:-}" in
   build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|ticket|review|devops|audit|protected|setup|hook|guard|install|build|version|help" ;;
+  *) die "usage: senior-mode check|ticket|review|devops|hotspots|ratchet|audit|protected|setup|hook|guard|install|build|version|help" ;;
 esac

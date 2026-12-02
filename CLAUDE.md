@@ -7,6 +7,7 @@ v2 is being rebuilt: framing and plan in `docs/adr/0035-*.md`, `docs/adr/0036-*.
 
 - Verify everything: `bin/senior-mode check` (runs `.senior-mode/check`: ShellCheck, then `tests/test-*.sh`).
 - One test: `tests/test-<name>.sh`.
+- No GitHub CI (Actions is locked on the account): a green local `check` is the merge guard.
 
 ## Code map
 

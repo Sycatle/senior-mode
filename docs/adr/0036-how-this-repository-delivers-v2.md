@@ -24,11 +24,13 @@ served the autonomy that leaves. The owner framed the v2 delivery on 2026-12-02.
 5. **Stack:** Bash and jq for the CLI and the build; ShellCheck as lint.
 6. **Generated packages are committed** (`plugins/` for the Claude marketplace, `dist/opencode`,
    `dist/codex`); `check` fails on drift from the source. `senior-mode install <harness>` links them.
-7. **Proof:** each pull request runs `check` (CLI tests, package drift, ShellCheck). Before each release,
+7. **Proof:** each pull request runs `check` locally (CLI tests, package drift, ShellCheck). Before each release,
    one real session per harness (`claude -p`, `opencode run`, `codex exec`, `tmrw -p` when available)
    on `senior-mode-sandbox`, recorded in the release pull request. The sandbox is reset for v2: v1
    config removed, a `docs/backlog.md` of three toy tickets.
-8. **CI:** `ci.yml` runs `senior-mode check` on each pull request; `release.yml` keeps release-please.
+8. **No GitHub CI** (decision of 2026-12-02: Actions is locked on the account). `senior-mode check`, run
+   locally, is the merge guard. release-please keeps its config and runs locally
+   (`npx release-please release-pr` then `github-release`) when a release is cut.
 9. **Versions:** v2 ships as 1.0.0 (core and `senior-security`). `senior-devops`, `senior-legacy`,
    `senior-ui` and `senior-org` follow in 1.x, one module per release.
 

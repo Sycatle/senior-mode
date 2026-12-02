@@ -53,7 +53,7 @@ hook_pre_push() {
 # secret_scan_staged: the lines the commit adds, against bin/lib/secret-patterns. Prints file:line: kind,
 # never the value.
 secret_scan_staged() {
-  local added kind mode re found=0
+  local added kind mode re line text value found=0 flags
   added=$(git -c core.quotePath=false diff --cached -U0 --no-color --no-ext-diff --no-renames --no-prefix |
     awk '/^diff / { h = 1; next } h && /^\+\+\+ / { f = substr($0, 5); next }
       /^@@ / { h = 0; if (match($0, /\+[0-9]+/)) n = substr($0, RSTART + 1, RLENGTH - 1) + 0; next }
@@ -61,15 +61,45 @@ secret_scan_staged() {
   [ -n "$added" ] || return 0
   while IFS=$'\t' read -r kind mode re; do
     case $kind in "" | "#"*) continue ;; esac
-    [ "$mode" = token ] || continue
+    flags=-E
+    [ "$mode" = assign ] && flags=-iE
     while IFS= read -r line; do
+      text=${line#*:}
+      text=${text#*:}
+      [ "$mode" = token ] || secret_value_real "$mode" "$re" "$text" || continue
       echo "secret: ${line%%:*}:$(cut -d: -f2 <<<"$line"): $kind" >&2
       found=1
-    done < <(grep -E -- "^[^:]*:[0-9]+:.*$re" <<<"$added" || true)
+    done < <(grep "$flags" -- "^[^:]*:[0-9]+:.*$re" <<<"$added" || true)
   done <"$LIB/secret-patterns"
   [ "$found" -eq 0 ] && return 0
   echo "senior-mode: the commit adds a secret. Move it to the environment or a secret store; a false positive takes \`senior-mode: allow-secret\` on its line." >&2
   return 1
+}
+
+# secret_value_real <mode> <regex> <line>: whether an assignment or a credentialed URL holds a real value
+# rather than a placeholder, a template or a reference.
+secret_value_real() {
+  local mode=$1 re=$2 text=$3 value lower
+  shopt -s nocasematch
+  [[ $text =~ $re ]] || {
+    shopt -u nocasematch
+    return 1
+  }
+  shopt -u nocasematch
+  value=${BASH_REMATCH[0]}
+  if [ "$mode" = assign ]; then
+    value=$(sed -E 's/^[^:=]*[:=][[:space:]]*["'"'"']?//' <<<"$value")
+    [[ $value =~ [0-9] && $value =~ [A-Za-z] ]] || return 1
+    [[ $value =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$ ]] && return 1
+  else
+    value=${value#*://}
+    value=${value#*:}
+    value=${value%%@*}
+    [[ $value =~ ^[\$\{\<%*] || $value =~ ^[0-9]+$ ]] && return 1
+  fi
+  lower=${value,,}
+  [[ $lower =~ example|changeme|changeit|placeholder|your|dummy|sample|xxxx|^pass(word|wd)?$|^secret$|^test ]] && return 1
+  return 0
 }
 
 hook_run() {

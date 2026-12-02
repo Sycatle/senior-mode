@@ -48,9 +48,10 @@ Everything below this section is v1 history. One batch = one pull request, merge
 
 ### Phase 3: `senior-security` and 1.0.0
 
-- [ ] Batch 9: `senior-security`: dependency audit (in `check`), the security agent (fresh context),
+- [x] Batch 9: `senior-security`: dependency audit (in `check`), the security agent (fresh context),
   protected zones fed to the decision boundary, wider secret patterns (assignments, credentialed URLs). The
-  token secret scan is in the core since batch 3: it is one of the iron laws.
+  token secret scan is in the core since batch 3: it is one of the iron laws. (`senior-mode protected` is ready;
+  feeding it to the decision boundary waits for batch 8.)
 - [ ] Batch 10: release 1.0.0. One real session per harness on `senior-mode-sandbox` (frame a toy ticket,
   deliver it, review it), recorded in the release pull request; `docs/vision.md` rewritten; marketplace
   published.

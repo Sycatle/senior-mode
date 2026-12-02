@@ -21,6 +21,11 @@
       "description": "The rigor of a senior engineering team: framing, tickets, specs and ADRs, TDD, commits, verification and review."
     },
     {
+      "name": "senior-org",
+      "source": "./plugins/senior-org",
+      "description": "Organizations for senior-mode: a product across several repositories, framed, ticketed, checked and released as one."
+    },
+    {
       "name": "senior-security",
       "source": "./plugins/senior-security",
       "description": "Security for senior-mode: a security review in a fresh context, the dependency audit and protected zones that need a human."

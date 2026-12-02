@@ -1,0 +1,13 @@
+{
+  "name": "senior-org",
+  "version": "1.3.0",
+  "description": "Organizations for senior-mode: a product across several repositories, framed, ticketed, checked and released as one.",
+  "author": {
+    "name": "sycatle"
+  },
+  "repository": "https://github.com/Sycatle/senior-mode",
+  "license": "MIT",
+  "network": {
+    "hosts": []
+  }
+}

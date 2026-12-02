@@ -28,6 +28,8 @@ export SELF LIB
 . "$LIB/legacy.sh"
 # shellcheck source=lib/ui.sh
 . "$LIB/ui.sh"
+# shellcheck source=lib/org.sh
+. "$LIB/org.sh"
 
 usage() {
   cat <<'EOF'
@@ -42,6 +44,7 @@ senior-mode <command>
   ratchet check|update            metrics of .senior-mode/ratchet that may only get better
   shots <url> [--out d] [--full-page]
                                   screenshots at phone, tablet and desktop widths, light and dark
+  org list|tickets [state]|check  the repositories of .senior-mode/product, their tickets or their checks
   audit                           known vulnerabilities (high, critical) of the project's dependencies
   protected [<base>]              the changed files inside .senior-mode/protected; exit 1 when there is one
   setup                           install the git hooks (secrets, commit format, default branch)
@@ -63,6 +66,7 @@ case "${1:-}" in
   devops) shift; devops_run "$@" ;;
   hotspots) shift; hotspots_run "$@" ;;
   shots) shift; shots_run "$@" ;;
+  org) shift; org_run "$@" ;;
   ratchet) shift; ratchet_run "$@" ;;
   audit) shift; audit_run "$@" ;;
   protected) shift; protected_run "$@" ;;
@@ -72,5 +76,5 @@ case "${1:-}" in
   build) shift; build_run "$@" ;;
   version | --version) echo "$VERSION" ;;
   help | -h | --help) usage ;;
-  *) die "usage: senior-mode check|ticket|review|devops|hotspots|ratchet|shots|audit|protected|setup|hook|guard|install|build|version|help" ;;
+  *) die "usage: senior-mode check|ticket|review|devops|hotspots|ratchet|shots|org|audit|protected|setup|hook|guard|install|build|version|help" ;;
 esac

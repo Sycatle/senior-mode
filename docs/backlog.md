@@ -73,7 +73,8 @@ Everything below this section is v1 history. One batch = one pull request, merge
   ratchet runs inside `senior-mode check`).
 - [x] `senior-ui`: shots, journeys, browser agent (skill `ui`, agent `browser`, `senior-mode shots` through the
   Playwright CLI).
-- [ ] `senior-org`: multi-repository products, organization layer.
+- [x] `senior-org`: multi-repository products, organization layer (skill `org`, `.senior-mode/product`,
+  `senior-mode org list|tickets|check`).
 - [ ] Frame devops and infra (IaC review, runbooks, rollback, post-deploy check), once the core is in
   daily use.
 

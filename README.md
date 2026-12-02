@@ -21,6 +21,7 @@ claude plugin install senior-security@senior-mode   # optional modules
 claude plugin install senior-devops@senior-mode
 claude plugin install senior-legacy@senior-mode
 claude plugin install senior-ui@senior-mode
+claude plugin install senior-org@senior-mode
 ```
 
 opencode or Codex CLI, from a clone: `bin/senior-mode install opencode` (or `codex`, `--project` for the
@@ -42,6 +43,8 @@ current repository only); it also links `senior-mode` into `~/.local/bin`. Then,
   debt as tickets, and `senior-mode ratchet` for metrics that may only get better.
 - **`senior-ui`**: check a user interface the way a user meets it: journeys as end-to-end tests,
   `senior-mode shots` at three widths in light and dark, accessibility, and a browser agent.
+- **`senior-org`**: a product across several repositories: `.senior-mode/product`, `senior-mode org
+  tickets|check` over all of them, cross-repository framing, contracts and release order.
 
 Every skill waits to be called except `commit` and `verify`. `senior-mode help` lists the commands.
 

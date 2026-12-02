@@ -42,9 +42,10 @@ Everything below this section is v1 history. One batch = one pull request, merge
 - [x] Batch 6b: engineering skills, explicit: debug (reproduce, root cause, regression test, then fix)
   and design (deep modules, interfaces, seams, architecture improvement).
 - [x] Batch 7: status, docs, retro, over the tracker.
-- [ ] Batch 8: `tmrw` fields: method (replaces the built-in one), `proofs: senior-mode check`, the decision
-  boundary (L, high and critical security, protected zones, irreversible). Depends on `tmrw`'s open
-  `tomorrow.*` spec (its slice 5): agree the field names there first.
+- [x] Batch 8: `tmrw` fields: method (replaces the built-in one), `proofs: senior-mode check`, the decision
+  boundary (L, high and critical security, protected zones, irreversible). Done on the fields frozen as
+  version 1 with `tmrw` (its spec 3, #195): `tomorrow` in the core's Claude manifest, `role` in the agents,
+  `VERDICT: ok|block` first line. `tmrw` reads them in its slice 5; `validate --strict` warns on the field.
 
 ### Phase 3: `senior-security` and 1.0.0
 

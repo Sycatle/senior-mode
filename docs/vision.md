@@ -16,8 +16,8 @@ the harness does.
 - G3: Hold three iron laws without exception: no fix without a root cause, no "done" without proof, no
   secret committed. Block mechanically only what cannot be negotiated: a secret, the commit format, a
   direct push to the default branch.
-- G4: Work in any harness that reads Agent Skills, and use each one to the full: Claude Code, opencode,
-  Codex CLI and Tomorrow Code, from one source.
+- G4: Work in any harness that reads Agent Skills, and use each one to the full: Claude Code, opencode
+  and Tomorrow Code, from one source (a Codex CLI package is generated, unproven).
 - G5: Trust the model: skills explain why and leave the judgment; answers are free in form.
 - G6: Stay small: a core and optional modules (`senior-security` first; devops, legacy, UI and
   organizations later), each installed only when a project needs it.

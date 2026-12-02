@@ -15,7 +15,9 @@ commit makes them read the whole diff and guess.
 - **One change.** A refactor, a feature and a formatting pass are three commits. If the message needs
   "and", it is probably two.
 - **It stands alone.** The project builds and its tests pass at every commit, so a bisect never lands on a
-  broken step. Tests go in the same commit as the code they cover.
+  broken step. Tests go in the same commit as the code they cover: a test committed before its code
+  fails the build or the typecheck on its own, which is exactly the broken step a bisect lands on. When a
+  repository's history splits them, that is not a reason to keep doing it.
 - **Conventional subject:** `<type>(<scope>)?: <what>`, with a type among feat, fix, docs, refactor, test,
   chore, ci, build, perf, style, revert, and `!` for a breaking change. The git hook refuses anything else,
   because release notes and versions are computed from it.

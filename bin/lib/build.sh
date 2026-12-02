@@ -2,9 +2,11 @@
 # build: generate each harness's package from the one source (ADR 0035 point 5, ADR 0036 point 6).
 #
 # Source, in src/<plugin>/:
-#   plugin.json                 {"description": ...}
+#   plugin.json                 {"description": ..., "tomorrow": {...}}: tomorrow (version 1, tomorrow-code spec 3)
+#                               goes to the Claude manifest only, where tmrw reads it
 #   skills/<name>/SKILL.md      frontmatter: name, description, invocation (auto or explicit), other keys kept
-#   agents/<name>.md            frontmatter: name, description, access (read or write)
+#   agents/<name>.md            frontmatter: name, description, access (read or write), role (reviewer or
+#                               security: tomorrow.role, Claude package only)
 #   hooks/hooks.json            Claude Code hooks (tmrw reads them too), copied as is
 #   opencode/<name>.ts          opencode plugins, copied as is
 # Output, all generated, never edited by hand:
@@ -59,9 +61,11 @@ build_skill() {
 
 # build_agent <src agent file> <dest file> <harness>
 build_agent() {
-  local md=$1 dest=$2 harness=$3 access
+  local md=$1 dest=$2 harness=$3 access role
   access=$(fm_get "$md" access)
+  role=$(fm_get "$md" role)
   case "$access" in read | write) ;; *) die "build: $md: access is read or write" ;; esac
+  case "$role" in "" | reviewer | security) ;; *) die "build: $md: role is reviewer or security" ;; esac
   mkdir -p "$(dirname "$dest")"
   {
     echo "---"
@@ -69,6 +73,7 @@ build_agent() {
       echo "name: $(fm_get "$md" name)"
       echo "description: $(fm_get "$md" description)"
       [ "$access" = read ] && echo "tools: Read, Grep, Glob, Bash"
+      [ -n "$role" ] && printf 'tomorrow:\n  role: %s\n' "$role"
     else
       echo "description: $(fm_get "$md" description)"
       echo "mode: subagent"
@@ -102,8 +107,13 @@ build_plugin() {
     '{name: $n, version: $v, description: .description, author: {name: $o}, repository: $r, license: "MIT"}' \
     "$src/plugin.json") || die "build: $src/plugin.json is not valid JSON"
 
+  case $(jq -c '.tomorrow | if . == null then "none" else .version end' "$src/plugin.json") in
+  '"none"' | 1) ;;
+  *) die "build: $src/plugin.json: tomorrow needs version 1" ;;
+  esac
   mkdir -p "$out/plugins/$p/.claude-plugin" "$out/dist/codex/$p/.codex-plugin"
-  jq ". + {network: {hosts: []}}" <<<"$meta" >"$out/plugins/$p/.claude-plugin/plugin.json"
+  jq --slurpfile s "$src/plugin.json" '. + {network: {hosts: []}} + ($s[0] | if .tomorrow then {tomorrow} else {} end)' \
+    <<<"$meta" >"$out/plugins/$p/.claude-plugin/plugin.json"
   jq '. + {skills: "./skills/"}' <<<"$meta" >"$out/dist/codex/$p/.codex-plugin/plugin.json"
   [ "$p" = senior-mode ] && mkdir -p "$out/plugins/$p/bin" && cp -R "$root/bin/." "$out/plugins/$p/bin/"
 
